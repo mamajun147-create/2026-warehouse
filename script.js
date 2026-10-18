@@ -3467,8 +3467,6 @@ function validateOutboundRow(row) {
         Number(row.quantity) <= 0
     ) return "Quantity must be greater than zero.";
 
-    if (!row.referenceNo) return "Missing Reference No.";
-
     if (Array.isArray(masterItems)) {
         const itemExists = masterItems.some(item =>
             String(item.item_code || "").trim().toUpperCase() ===
@@ -3496,7 +3494,6 @@ function setupOutboundTableHeader() {
             <th>Warehouse</th>
             <th>Expiry Date</th>
             <th>Quantity</th>
-            <th>Reference No.</th>
             <th>Action</th>
         </tr>
     `;
@@ -3869,26 +3866,7 @@ function setupOutboundUpload() {
                                 : Number(
                                     quantityValue
                                 );
-
-
-                        const referenceNo =
-                            String(
-                                getOutboundColumn(
-                                    row,
-                                    [
-                                        "Reference",
-                                        "Reference No.",
-                                        "Reference No",
-                                        "Reference Number",
-                                        "Ref",
-                                        "REF"
-                                    ]
-                                ) || ""
-                            )
-                            .trim();
-
-
-                        return {
+return {
 
                             itemCode,
 
@@ -3896,9 +3874,7 @@ function setupOutboundUpload() {
 
                             expiryDate,
 
-                            quantity,
-
-                            referenceNo
+                            quantity
                         };
                     });
 
@@ -4002,7 +3978,7 @@ function renderOutboundPreview() {
     outboundTableBody.innerHTML = "";
 
     if (!pendingOutbound || pendingOutbound.length === 0) {
-        outboundTableBody.innerHTML = `<tr><td colspan="6" class="empty-state">No outbound data loaded.</td></tr>`;
+        outboundTableBody.innerHTML = `<tr><td colspan="5" class="empty-state">No outbound data loaded.</td></tr>`;
         return;
     }
 
@@ -4015,7 +3991,6 @@ function renderOutboundPreview() {
             <td><input type="text" value="${escapeHtml(row.warehouse || "")}" data-field="warehouse" data-index="${index}" class="outbound-edit-input"></td>
             <td><input type="date" value="${escapeHtml(row.expiryDate || "")}" data-field="expiryDate" data-index="${index}" class="outbound-edit-input"></td>
             <td><input type="number" min="0" step="0.01" value="${Number.isFinite(Number(row.quantity)) ? row.quantity : ""}" data-field="quantity" data-index="${index}" class="outbound-edit-input"></td>
-            <td><input type="text" value="${escapeHtml(row.referenceNo || "")}" data-field="referenceNo" data-index="${index}" class="outbound-edit-input"></td>
             <td><button type="button" class="outbound-remove-btn" data-remove-index="${index}">🗑 Remove</button></td>
         `;
         outboundTableBody.appendChild(tr);
@@ -4096,15 +4071,6 @@ function setupOutboundEditing() {
                         value === ""
                             ? ""
                             : Number(value);
-                }
-
-
-                if (
-                    field === "referenceNo"
-                ) {
-
-                    value =
-                        value.trim();
                 }
 
 
@@ -4237,7 +4203,7 @@ function cancelOutboundUpload() {
         outboundTableBody.innerHTML = `
             <tr>
                 <td
-                    colspan="6"
+                    colspan="5"
                     class="empty-state"
                 >
                     No outbound data loaded.
@@ -4336,7 +4302,7 @@ async function processOutbound() {
                 const available = simulatedQty.has(inv.id) ? simulatedQty.get(inv.id) : Math.max(0, Number(inv.quantity || 0));
                 if (available <= 0) continue;
                 const deduct = Math.min(remaining, available);
-                allocationPlan.push({ inventoryRow: inv, deduct, referenceNo: row.referenceNo, itemCode: row.itemCode, warehouse: row.warehouse, expiryDate: row.expiryDate });
+                allocationPlan.push({ inventoryRow: inv, deduct, itemCode: row.itemCode, warehouse: row.warehouse, expiryDate: row.expiryDate });
                 simulatedQty.set(inv.id, available - deduct);
                 remaining -= deduct;
             }
@@ -4366,7 +4332,6 @@ async function processOutbound() {
                 bin_location: inv.bin_location,
                 expiry_date: inv.expiry_date,
                 quantity_change: -allocation.deduct,
-                reference_no: allocation.referenceNo,
                 created_by: user.id
             });
             if (transactionError) throw transactionError;
@@ -4374,7 +4339,7 @@ async function processOutbound() {
 
         pendingOutbound = [];
         if (outboundFile) outboundFile.value = "";
-        if (outboundTableBody) outboundTableBody.innerHTML = `<tr><td colspan="6" class="empty-state">No outbound data loaded.</td></tr>`;
+        if (outboundTableBody) outboundTableBody.innerHTML = `<tr><td colspan="5" class="empty-state">No outbound data loaded.</td></tr>`;
         showOutboundMessage("Outbound processed successfully. Stock was deducted from the lowest bin locations first, using only matching item, warehouse, and exact expiry date. Audit trail saved per bin.", "success");
         await loadInventory();
         await loadInventorySummary();
