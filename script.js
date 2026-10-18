@@ -106,6 +106,8 @@ const masterlistMessage =
 
 const masterlistTableBody =
     document.getElementById("masterlistTableBody");
+const masterlistSearch = document.getElementById("masterlistSearch");
+const masterlistSearchCount = document.getElementById("masterlistSearchCount");
 
 
 // Current Inventory
@@ -931,35 +933,35 @@ async function loadMasterlist() {
 // =====================================================
 
 function renderMasterlistTable() {
+    if (!masterlistTableBody) return;
 
-    masterlistTableBody.innerHTML = "";
-
-
-    masterItems.forEach(item => {
-
-        const row =
-            document.createElement("tr");
-
-
-        row.innerHTML = `
-            <td>${escapeHtml(item.item_code)}</td>
-
-            <td>${escapeHtml(
-                item.item_description || ""
-            )}</td>
-
-            <td>${escapeHtml(
-                item.category || ""
-            )}</td>
-        `;
-
-
-        masterlistTableBody.appendChild(row);
-
+    const search = String(masterlistSearch?.value || "").trim().toLowerCase();
+    const filteredItems = !search ? masterItems : masterItems.filter(item => {
+        const code = String(item.item_code || "").toLowerCase();
+        const description = String(item.item_description || "").toLowerCase();
+        const categoryValue = String(item.category || "").toLowerCase();
+        return code.includes(search) || description.includes(search) || categoryValue.includes(search);
     });
 
-}
+    masterlistTableBody.innerHTML = "";
+    if (!filteredItems.length) {
+        masterlistTableBody.innerHTML = '<tr><td colspan="3" class="empty-state">No matching masterlist items found.</td></tr>';
+    } else {
+        const fragment = document.createDocumentFragment();
+        filteredItems.forEach(item => {
+            const row = document.createElement("tr");
+            row.innerHTML = `<td>${escapeHtml(item.item_code || "")}</td><td>${escapeHtml(item.item_description || "")}</td><td>${escapeHtml(item.category || "")}</td>`;
+            fragment.appendChild(row);
+        });
+        masterlistTableBody.appendChild(fragment);
+    }
 
+    if (masterlistSearchCount) {
+        masterlistSearchCount.textContent = search
+            ? `${filteredItems.length.toLocaleString()} matching item(s) out of ${masterItems.length.toLocaleString()} total.`
+            : `${masterItems.length.toLocaleString()} item(s) loaded. Type to search by item code or description.`;
+    }
+}
 
 // =====================================================
 // ITEM SEARCH
@@ -1915,56 +1917,54 @@ function clearInventoryForm() {
 // =====================================================
 
 async function loadInventory() {
+    try {
+        const allRows = [];
+        const batchSize = 1000;
+        let from = 0;
 
-    const {
-        data,
-        error
-    } = await supabaseClient
-        .from("inventory")
-        .select(`
-            id,
-            warehouse_location,
-            bin_location,
-            expiry_date,
-            quantity,
-            item_id,
-            master_items (
-                item_code,
-                item_description,
-                category
-            )
-        `)
-        .order("created_at", {
-            ascending: false
-        });
+        while (true) {
+            const { data, error } = await supabaseClient
+                .from("inventory")
+                .select(`
+                    id,
+                    warehouse_location,
+                    bin_location,
+                    expiry_date,
+                    quantity,
+                    item_id,
+                    created_at,
+                    master_items (
+                        item_code,
+                        item_description,
+                        category
+                    )
+                `)
+                .order("created_at", { ascending: false })
+                .range(from, from + batchSize - 1);
 
-
-    if (error) {
-
-        console.error(
-            "Inventory load error:",
-            error
-        );
-
-        if (inventoryFilterMessage) {
-            inventoryFilterMessage.textContent =
-                "Unable to load inventory: " + error.message;
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+            allRows.push(...data);
+            if (data.length < batchSize) break;
+            from += batchSize;
         }
 
+        currentInventoryData = allRows;
+        updateDashboardCards(currentInventoryData);
+        populateInventoryLocationFilter(currentInventoryData);
+        applyInventoryFilters();
+        return true;
+    } catch (error) {
+        console.error("Inventory load error:", error);
+        if (inventoryFilterMessage) {
+            inventoryFilterMessage.textContent = "Unable to load inventory: " + (error.message || "Unknown error");
+        }
         currentInventoryData = [];
+        updateDashboardCards(currentInventoryData);
+        applyInventoryFilters();
         return false;
     }
-
-
-    currentInventoryData = data || [];
-
-    updateDashboardCards(currentInventoryData);
-    populateInventoryLocationFilter(currentInventoryData);
-    applyInventoryFilters();
-    return true;
-
 }
-
 
 // =====================================================
 // DOWNLOAD CURRENT INVENTORY
@@ -2898,15 +2898,13 @@ function renderSummaryTable(data) {
 // =====================================================
 
 function setupMasterlist() {
+    if (uploadMasterlistBtn) {
+        uploadMasterlistBtn.addEventListener("click", uploadMasterlist);
+    }
 
-    if (!uploadMasterlistBtn) return;
-
-
-    uploadMasterlistBtn.addEventListener(
-        "click",
-        uploadMasterlist
-    );
-
+    if (masterlistSearch) {
+        masterlistSearch.addEventListener("input", renderMasterlistTable);
+    }
 }
 
 
@@ -3690,6 +3688,7 @@ async function processInbound() {
 // =====================================================
 
 function setupOutboundUpload() {
+    if (outboundUploadInitialized) return;
 
     if (
         !outboundFile ||
@@ -3703,8 +3702,8 @@ function setupOutboundUpload() {
         return;
     }
 
+    outboundUploadInitialized = true;
     setupOutboundTableHeader();
-
 
     // =================================================
     // PREVIEW

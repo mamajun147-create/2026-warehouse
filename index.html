@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html="en">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -155,7 +155,13 @@
   <section id="masterlistSection" class="system-section hidden"><div class="card">
     <div class="section-header"><div><h2>📋 Masterlist</h2><p>Upload your Excel Masterlist.</p></div></div>
     <div class="upload-box"><label for="masterlistFile">Select Masterlist Excel File</label><input type="file" id="masterlistFile" accept=".xlsx,.xls,.xlsm"><button id="uploadMasterlistBtn" class="primary-btn">📥 UPLOAD MASTERLIST</button></div>
-    <p id="masterlistMessage" class="message"></p><div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Category</th></tr></thead><tbody id="masterlistTableBody"></tbody></table></div>
+    <p id="masterlistMessage" class="message"></p>
+    <div class="form-group masterlist-search-group">
+      <label for="masterlistSearch">Search Masterlist — Item Code / Description</label>
+      <input type="search" id="masterlistSearch" placeholder="Type item code or description..." autocomplete="off">
+      <small id="masterlistSearchCount">Loading masterlist...</small>
+    </div>
+    <div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Category</th></tr></thead><tbody id="masterlistTableBody"></tbody></table></div>
   </div></section>
 
   <section id="currentStockSection" class="system-section hidden"><div class="card">
