@@ -27,8 +27,11 @@ let masterItems = [];
 let selectedItem = null;
 
 let pendingInventory = [];
+let currentSummaryData = [];
 let currentInventoryData = [];
 let currentUserRole = "admin";
+
+const WAREHOUSE_LOCATIONS = ["WMECOM", "WMLAZ", "WMSHOP", "WMAIN", "WMBBD", "WMB2B", "WMPBBD", "OTHER"];
 
 
 // =====================================================
@@ -77,6 +80,8 @@ const binSuggestions = document.getElementById("binSuggestions");
 
 const expiryDate = document.getElementById("expiryDate");
 const quantity = document.getElementById("quantity");
+const batchNumber = document.getElementById("batchNumber");
+const editBatchNumber = document.getElementById("editBatchNumber");
 
 const addInventoryRowBtn =
     document.getElementById("addInventoryRowBtn");
@@ -155,6 +160,7 @@ const refreshSummaryBtn =
 
 const resetSummaryBtn =
     document.getElementById("resetSummaryBtn");
+const downloadSummaryBtn = document.getElementById("downloadSummaryBtn");
 
 
 // Outbound Upload
@@ -200,6 +206,7 @@ const transferItemSuggestions = document.getElementById("transferItemSuggestions
 const transferItemCode = document.getElementById("transferItemCode");
 const transferItemDescription = document.getElementById("transferItemDescription");
 const transferExpiry = document.getElementById("transferExpiry");
+const transferBatchNumber = document.getElementById("transferBatchNumber");
 const transferAvailable = document.getElementById("transferAvailable");
 const transferToWarehouse = document.getElementById("transferToWarehouse");
 const transferToBin = document.getElementById("transferToBin");
@@ -441,8 +448,8 @@ function setupMenu() {
 // BIN INPUT
 // =====================================================
 
-function setupBinInput(input, suggestionsBox) {
-    // function setupBinInput(input, suggestionsBox) {
+function setupBinInput(input, suggestionsBox, getWarehouseCode) {
+    // function setupBinInput(input, suggestionsBox, getWarehouseCode) {
     if (!input || !suggestionsBox) return;
 
     input.addEventListener("input", () => {
@@ -453,9 +460,8 @@ function setupBinInput(input, suggestionsBox) {
 
         if (!typed) return;
 
-        const matches = ALL_BINS.filter(bin =>
-            bin.toUpperCase().includes(typed)
-        ).slice(0, 20);
+        const bins = getBinsForWarehouse(getWarehouseCode?.());
+        const matches = bins.filter(bin => bin.toUpperCase().includes(typed)).slice(0, 20);
 
         if (matches.length === 0) return;
 
@@ -484,7 +490,7 @@ function setupBinInput(input, suggestionsBox) {
 
             const typed = input.value.trim().toUpperCase();
 
-            if (ALL_BINS.includes(typed)) {
+            if (isValidBinForWarehouse(typed, getWarehouseCode?.())) {
                 input.value = typed;
                 suggestionsBox.innerHTML = "";
                 suggestionsBox.classList.add("hidden");
@@ -518,7 +524,7 @@ function fillTransferWarehouses() {
     [transferFromWarehouse, transferToWarehouse].forEach(select => {
         if (!select) return;
         select.innerHTML = '<option value="">Select Warehouse</option>';
-        ["WMECOM", "WMLAZ", "WMSHOP", "WMAIN", "WMBBD", "OTHER"].forEach(w => {
+        WAREHOUSE_LOCATIONS.forEach(w => {
             select.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`);
         })
     }); 
@@ -526,10 +532,11 @@ function fillTransferWarehouses() {
 
 function setupTransfer() {
     if (!transferStockBtn) return;
-    setupBinInput(transferFromBin, transferFromBinSuggestions);
-    setupBinInput(transferToBin, transferToBinSuggestions);
+    setupBinInput(transferFromBin, transferFromBinSuggestions, () => transferFromWarehouse.value);
+    setupBinInput(transferToBin, transferToBinSuggestions, () => transferToWarehouse.value);
     transferFromWarehouse.addEventListener("change", refreshTransferSource);
     transferFromBin.addEventListener("change", refreshTransferSource);
+    transferBatchNumber?.addEventListener("change", refreshTransferSource);
     transferItemSearch.addEventListener("input", () => showItemSuggestions(transferItemSearch, transferItemSuggestions, selectTransferItem));
     transferItemSearch.addEventListener("keydown", e => { if (e.key === "Enter") selectItemByText(e, transferItemSearch, selectTransferItem); });
     transferStockBtn.addEventListener("click", executeStockTransfer);
@@ -551,7 +558,7 @@ async function prepareTransferSection() {
 }
 
 async function loadTransferInventory() {
-    const { data, error } = await supabaseClient.from("inventory").select(`id,warehouse_location,bin_location,expiry_date,quantity,item_id,master_items(item_code,item_description,category)`).order("created_at", { ascending: false });
+    const { data, error } = await supabaseClient.from("inventory").select(`id,warehouse_location,bin_location,expiry_date,batch_number,quantity,item_id,master_items(item_code,item_description,category)`).order("created_at", { ascending: false });
     if (error) { console.error("Transfer inventory load error:", error); transferInventory = []; return; }
     transferInventory = data || [];
 }
@@ -561,12 +568,25 @@ function refreshTransferSource() {
     const wh = transferFromWarehouse.value;
     const bin = transferFromBin.value.trim().toUpperCase();
     const code = transferItemCode.value.trim().toLowerCase();
-    if (!wh || !code) { transferAvailable.textContent = "0"; transferExpiry.value = ""; return; }
+    if (!wh || !code) { transferAvailable.textContent = "0"; transferExpiry.value = ""; if (transferBatchNumber) transferBatchNumber.innerHTML = '<option value="">Select Batch</option>'; return; }
     const rows = transferInventory.filter(r => (r.warehouse_location || "") === wh && (!bin || r.bin_location === bin) && ((r.master_items?.item_code || "").toLowerCase() === code));
-    const total = rows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
-    transferAvailable.textContent = total.toLocaleString();
     const expiries = [...new Set(rows.map(r => r.expiry_date).filter(Boolean))];
     transferExpiry.value = expiries.length === 1 ? expiries[0] : "";
+    const batches = [...new Set(rows.filter(r => !transferExpiry.value || r.expiry_date === transferExpiry.value).map(r => String(r.batch_number || "")).sort())];
+    if (transferBatchNumber) {
+        const previousBatch = transferBatchNumber.value;
+        transferBatchNumber.innerHTML = '<option value="">Select Batch</option>' +
+            batches.map(batch => `<option value="${batch ? escapeHtml(batch) : "__NO_BATCH__"}">${escapeHtml(batch || "(No batch recorded)")}</option>`).join("");
+        if (batches.includes(previousBatch) || (previousBatch === "__NO_BATCH__" && batches.includes(""))) {
+            transferBatchNumber.value = previousBatch;
+        } else if (batches.length === 1) {
+            transferBatchNumber.value = batches[0] || "__NO_BATCH__";
+        }
+    }
+    const chosenBatch = transferBatchNumber?.value === "__NO_BATCH__" ? "" : (transferBatchNumber?.value ?? "");
+    const selectedRows = rows.filter(r => (!transferExpiry.value || r.expiry_date === transferExpiry.value) && String(r.batch_number || "") === chosenBatch);
+    const total = selectedRows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
+    transferAvailable.textContent = total.toLocaleString();
     if (expiries.length > 1) showMessage(transferMessage, "Multiple expiry dates exist for this item/source. Select the item/bin more specifically.", "error");
     else clearMessage(transferMessage);
 }
@@ -583,8 +603,8 @@ async function executeStockTransfer() {
     const qty = Number(transferQuantity.value);
     const ref = transferReference.value.trim();
 
-    if (!fromWh || !fromBin || !toWh || !toBin || !itemCodeValue || !transferExpiry.value || !ref || !qty || qty <= 0) { showMessage(transferMessage, "Please complete FROM, TO, Item, Expiry, Transfer Quantity, and Reference No.", "error"); return; }
-    if (!ALL_BINS.includes(fromBin) || !ALL_BINS.includes(toBin)) { showMessage(transferMessage, "Invalid Bin Location. Valid range is A1-001 to I5-027.", "error"); return; }
+    if (!fromWh || !fromBin || !toWh || !toBin || !itemCodeValue || !transferExpiry.value || !transferBatchNumber?.value || !ref || !qty || qty <= 0) { showMessage(transferMessage, "Please complete FROM, TO, Item, Expiry, Batch, Transfer Quantity, and Reference No.", "error"); return; }
+    if (!isValidBinForWarehouse(fromBin, fromWh) || !isValidBinForWarehouse(toBin, toWh)) { showMessage(transferMessage, "Invalid Bin Location. Use the selected warehouse prefix, e.g. WMAIN-A-1-001.", "error"); return; }
     if (fromWh === toWh && fromBin === toBin) { showMessage(transferMessage, "FROM and TO cannot be the same warehouse/bin.", "error"); return; }
 
     const { data: { user } } = await supabaseClient.auth.getUser();
@@ -593,7 +613,7 @@ async function executeStockTransfer() {
     transferStockBtn.disabled = true; transferStockBtn.textContent = "TRANSFERRING...";
     try {
         await loadTransferInventory();
-        const sourceRows = transferInventory.filter(r => (r.warehouse_location || "") === fromWh && r.bin_location === fromBin && (r.master_items?.item_code || "").toLowerCase() === itemCodeValue.toLowerCase() && r.expiry_date === transferExpiry.value && Number(r.quantity || 0) > 0);
+        const sourceRows = transferInventory.filter(r => (r.warehouse_location || "") === fromWh && r.bin_location === fromBin && (r.master_items?.item_code || "").toLowerCase() === itemCodeValue.toLowerCase() && r.expiry_date === transferExpiry.value && String(r.batch_number || "") === (transferBatchNumber?.value === "__NO_BATCH__" ? "" : String(transferBatchNumber?.value || "")) && Number(r.quantity || 0) > 0);
         const available = sourceRows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
         if (available < qty) throw new Error(`Insufficient stock. Available: ${available.toLocaleString()}.`);
         let remaining = qty;
@@ -604,17 +624,17 @@ async function executeStockTransfer() {
             if (error) throw error;
             remaining -= take;
         }
-        const destination = transferInventory.find(r => (r.warehouse_location || "") === toWh && r.bin_location === toBin && r.item_id === sourceRows[0].item_id && r.expiry_date === transferExpiry.value);
+        const destination = transferInventory.find(r => (r.warehouse_location || "") === toWh && r.bin_location === toBin && r.item_id === sourceRows[0].item_id && r.expiry_date === transferExpiry.value && String(r.batch_number || "") === String(sourceRows[0].batch_number || ""));
         if (destination) {
             const { error } = await supabaseClient.from("inventory").update({ quantity: Number(destination.quantity || 0) + qty }).eq("id", destination.id);
             if (error) throw error;
         } else {
-            const { error } = await supabaseClient.from("inventory").insert({ item_id: sourceRows[0].item_id, warehouse_location: toWh, bin_location: toBin, expiry_date: transferExpiry.value, quantity: qty, created_by: user.id });
+            const { error } = await supabaseClient.from("inventory").insert({ item_id: sourceRows[0].item_id, warehouse_location: toWh, bin_location: toBin, expiry_date: transferExpiry.value, batch_number: sourceRows[0].batch_number || null, quantity: qty, created_by: user.id });
             if (error) throw error;
         }
         const { error: txError } = await supabaseClient.from("inventory_transactions").insert([
-            { item_id: sourceRows[0].item_id, transaction_type: "TRANSFER_OUT", warehouse_location: fromWh, bin_location: fromBin, expiry_date: transferExpiry.value, quantity_change: -qty, reference_no: ref, created_by: user.id },
-            { item_id: sourceRows[0].item_id, transaction_type: "TRANSFER_IN", warehouse_location: toWh, bin_location: toBin, expiry_date: transferExpiry.value, quantity_change: qty, reference_no: ref, created_by: user.id }
+            { item_id: sourceRows[0].item_id, transaction_type: "TRANSFER_OUT", warehouse_location: fromWh, bin_location: fromBin, expiry_date: transferExpiry.value, batch_number: sourceRows[0].batch_number || null, quantity_change: -qty, reference_no: ref, created_by: user.id },
+            { item_id: sourceRows[0].item_id, transaction_type: "TRANSFER_IN", warehouse_location: toWh, bin_location: toBin, expiry_date: transferExpiry.value, batch_number: sourceRows[0].batch_number || null, quantity_change: qty, reference_no: ref, created_by: user.id }
         ]);
         if (txError) throw txError;
         showMessage(transferMessage, "Stock transfer completed successfully.", "success");
@@ -631,7 +651,7 @@ async function executeStockTransfer() {
 }
 
 function clearTransferForm() {
-    transferFromWarehouse.value = ""; transferFromBin.value = ""; transferItemSearch.value = ""; transferItemCode.value = ""; transferItemDescription.value = ""; transferExpiry.value = ""; transferAvailable.textContent = "0"; transferToWarehouse.value = ""; transferToBin.value = ""; transferQuantity.value = ""; transferReference.value = ""; clearMessage(transferMessage); transferResult.classList.add("hidden");
+    transferFromWarehouse.value = ""; transferFromBin.value = ""; transferItemSearch.value = ""; transferItemCode.value = ""; transferItemDescription.value = ""; transferExpiry.value = ""; if (transferBatchNumber) transferBatchNumber.innerHTML = '<option value="">Select Batch</option>'; transferAvailable.textContent = "0"; transferToWarehouse.value = ""; transferToBin.value = ""; transferQuantity.value = ""; transferReference.value = ""; clearMessage(transferMessage); transferResult.classList.add("hidden");
 }
 
 // =====================================================
@@ -1133,73 +1153,38 @@ function selectItem(item) {
 
 
 // =====================================================
-// BIN GENERATOR
-//
-// A1-001 to A5-027
-// B1-001 to B5-027
-// ...
-// I1-001 to I5-027
-//
-// TOTAL = 1,215 BINS
+// LOCATION-SPECIFIC BIN GENERATOR
+// Format: WMAIN-A-1-001
+// Each warehouse has its own bin namespace.
 // =====================================================
 
-function generateBinLocations() {
-
+function generateBinLocations(warehouseCode) {
+    const wh = String(warehouseCode || "").trim().toUpperCase();
+    if (!wh) return [];
     const bins = [];
 
-
-    for (
-        let rackLetter = 65;
-        rackLetter <= 73;
-        rackLetter++
-    ) {
-
-        const letter =
-            String.fromCharCode(rackLetter);
-
-
-        for (
-            let section = 1;
-            section <= 5;
-            section++
-        ) {
-
-            for (
-                let number = 1;
-                number <= 27;
-                number++
-            ) {
-
-                const formattedNumber =
-                    String(number).padStart(3, "0");
-
-
-                bins.push(
-                    `${letter}${section}-${formattedNumber}`
-                );
-
+    for (let rackLetter = 65; rackLetter <= 73; rackLetter++) {
+        const letter = String.fromCharCode(rackLetter);
+        for (let section = 1; section <= 5; section++) {
+            for (let number = 1; number <= 27; number++) {
+                bins.push(`${wh}-${letter}-${section}-${String(number).padStart(3, "0")}`);
             }
-
         }
-
+        bins.push(`${wh}-${letter}-1-OVERFLOW`);
     }
-
-
-      for (let rackLetter = 65; rackLetter <= 73; rackLetter++) {
-    const letter = String.fromCharCode(rackLetter);
-    bins.push(`${letter}1-OVERFLOW`);
-     
-    }
-    bins.push("RECEIVING");
-
+    bins.push(`${wh}-RECEIVING`);
     return bins;
-
 }
 
+function getBinsForWarehouse(warehouseCode) {
+    return generateBinLocations(warehouseCode);
+}
 
-const ALL_BINS =
-    generateBinLocations();
-
+function isValidBinForWarehouse(bin, warehouseCode) {
+    const value = String(bin || "").trim().toUpperCase();
+    const wh = String(warehouseCode || "").trim().toUpperCase();
+    return !!wh && getBinsForWarehouse(wh).includes(value);
+}
 
 // =====================================================
 // BIN SEARCH
@@ -1270,10 +1255,8 @@ function showBinSuggestions() {
 
 
     const matches =
-        ALL_BINS
-            .filter(bin =>
-                bin.startsWith(search)
-            )
+        getBinsForWarehouse(warehouse.value)
+            .filter(bin => bin.startsWith(search))
             .slice(0, 15);
 
 
@@ -1336,7 +1319,7 @@ function handleBinKeyboard(event) {
 
 
     // Exact match
-    if (ALL_BINS.includes(typed)) {
+    if (isValidBinForWarehouse(typed, warehouse.value)) {
 
         event.preventDefault();
 
@@ -1350,9 +1333,7 @@ function handleBinKeyboard(event) {
 
     // If there is only one matching suggestion
     const matches =
-        ALL_BINS.filter(bin =>
-            bin.startsWith(typed)
-        );
+        getBinsForWarehouse(warehouse.value).filter(bin => bin.startsWith(typed));
 
 
     if (matches.length === 1) {
@@ -1369,7 +1350,7 @@ function handleBinKeyboard(event) {
 
     showMessage(
         inventoryMessage,
-        "Invalid Bin Location. Valid range is A1-001 to I5-027.",
+        "Invalid Bin Location. Example: WMAIN-A-1-001 (select a warehouse first).",
         "error"
     );
 
@@ -1434,11 +1415,11 @@ function addInventoryToPendingTable() {
             .toUpperCase();
 
 
-    if (!ALL_BINS.includes(bin)) {
+    if (!isValidBinForWarehouse(bin, warehouse.value)) {
 
         showMessage(
             inventoryMessage,
-            "Invalid Bin Location. Example: A1-001.",
+            "Invalid Bin Location. Example: WMAIN-A-1-001. Check the selected warehouse.",
             "error"
         );
 
@@ -1510,7 +1491,10 @@ function addInventoryToPendingTable() {
             expiryDate.value,
 
         quantity:
-            qty
+            qty,
+
+        batch_number:
+            String(batchNumber?.value || "").trim().toUpperCase()
 
     };
 
@@ -1567,6 +1551,14 @@ function renderPendingInventory() {
                     style="width:110px">
             </td>
             <td>
+                <input type="text"
+                    class="pending-edit-batch"
+                    value="${escapeHtml(item.batch_number || "")}"
+                    aria-label="Batch number"
+                    placeholder="Batch No."
+                    style="width:110px">
+            </td>
+            <td>
                 <input type="date"
                     class="pending-edit-expiry"
                     value="${escapeHtml(item.expiry_date || "")}"
@@ -1615,6 +1607,7 @@ function updatePendingInventory(index) {
 
     const warehouseInput = row.querySelector(".pending-edit-warehouse");
     const binInput = row.querySelector(".pending-edit-bin");
+    const batchInput = row.querySelector(".pending-edit-batch");
     const expiryInput = row.querySelector(".pending-edit-expiry");
     const quantityInput = row.querySelector(".pending-edit-quantity");
 
@@ -1623,13 +1616,13 @@ function updatePendingInventory(index) {
     const newExpiry = expiryInput.value;
     const newQuantity = Number(quantityInput.value);
 
-    if (!newWarehouse) {
-        alert("Please enter a Warehouse.");
+    if (!newWarehouse || !WAREHOUSE_LOCATIONS.includes(newWarehouse.toUpperCase())) {
+        alert("Please select a valid Warehouse.");
         warehouseInput.focus();
         return;
     }
 
-    if (!ALL_BINS.includes(newBin)) {
+    if (!isValidBinForWarehouse(newBin, newWarehouse)) {
         alert("Invalid Bin Location. Please select a valid bin.");
         binInput.focus();
         return;
@@ -1650,8 +1643,9 @@ function updatePendingInventory(index) {
 
     pendingInventory[index] = {
         ...pendingInventory[index],
-        warehouse_location: newWarehouse,
+        warehouse_location: newWarehouse.toUpperCase(),
         bin_location: newBin,
+        batch_number: String(batchInput?.value || "").trim().toUpperCase(),
         expiry_date: newExpiry,
         quantity: newQuantity
     };
@@ -1735,6 +1729,9 @@ async function saveAllInventory() {
                 expiry_date:
                     item.expiry_date,
 
+                batch_number:
+                    item.batch_number || null,
+
                 quantity:
                     item.quantity,
 
@@ -1785,6 +1782,9 @@ async function saveAllInventory() {
 
                 expiry_date:
                     item.expiry_date,
+
+                batch_number:
+                    item.batch_number || null,
 
                 quantity_change:
                     item.quantity,
@@ -1884,6 +1884,7 @@ function clearItemFieldsOnly() {
     expiryDate.value = "";
 
     quantity.value = "";
+    if (batchNumber) batchNumber.value = "";
 
 
     itemSuggestions.innerHTML = "";
@@ -1930,6 +1931,7 @@ async function loadInventory() {
                     warehouse_location,
                     bin_location,
                     expiry_date,
+                    batch_number,
                     quantity,
                     item_id,
                     created_at,
@@ -2009,6 +2011,7 @@ function downloadCurrentInventory() {
             "Warehouse": row.warehouse_location || "",
             "Bin": row.bin_location || "",
             "Expiry Date": row.expiry_date || "",
+            "Batch Number": row.batch_number || "",
             "Quantity": Number(row.quantity || 0)
         };
     });
@@ -2183,7 +2186,6 @@ function updateDashboardCards(data) {
     setText("dashboardExpiringSoon", expiringSoon.toLocaleString());
 }
 
-
 // =====================================================
 // PRODUCT PHOTO VIEWER (Supabase Storage)
 // =====================================================
@@ -2317,6 +2319,7 @@ function renderInventoryTable(data) {
             <td>${escapeHtml(row.warehouse_location || "")}</td>
             <td>${escapeHtml(row.bin_location || "")}</td>
             <td>${renderExpiryBadge(row.expiry_date)}</td>
+            <td>${escapeHtml(row.batch_number || "")}</td>
             <td>${Number(row.quantity || 0).toLocaleString()}</td>
             <td><button type="button" class="secondary-btn photo-view-btn" data-product-photo-code="${escapeHtml(item.item_code || "")}" ${item.item_code ? "" : "disabled"}>🖼️ View Photo</button></td>
             <td class="admin-only">
@@ -2365,6 +2368,7 @@ function openEditInventory(id) {
     editWarehouse.value = row.warehouse_location || "";
     editBin.value = row.bin_location || "";
     editExpiry.value = row.expiry_date || "";
+    if (editBatchNumber) editBatchNumber.value = row.batch_number || "";
     editQuantity.value = row.quantity ?? 0;
     clearMessage(editInventoryMessage);
     editInventoryModal.classList.remove("hidden");
@@ -2381,7 +2385,7 @@ async function saveEditedInventory() {
     const itemId = editItemCode.value;
     const qty = Number(editQuantity.value);
 
-    if (!id || !itemId || !editWarehouse.value || !editBin.value.trim() || !editExpiry.value || !Number.isFinite(qty) || qty < 0) {
+    if (!id || !itemId || !editWarehouse.value || !isValidBinForWarehouse(editBin.value.trim().toUpperCase(), editWarehouse.value) || !editExpiry.value || !Number.isFinite(qty) || qty < 0) {
         showMessage(editInventoryMessage, "Please complete all fields with valid values.", "error");
         return;
     }
@@ -2394,9 +2398,10 @@ async function saveEditedInventory() {
             .from("inventory")
             .update({
                 item_id: itemId,
-                warehouse_location: editWarehouse.value,
+                warehouse_location: editWarehouse.value.trim().toUpperCase(),
                 bin_location: editBin.value.trim().toUpperCase(),
                 expiry_date: editExpiry.value,
+                batch_number: String(editBatchNumber?.value || "").trim().toUpperCase() || null,
                 quantity: qty
             })
             .eq("id", id);
@@ -2625,6 +2630,10 @@ function setupSummary() {
         loadInventorySummary
     );
 
+    if (downloadSummaryBtn) {
+        downloadSummaryBtn.addEventListener("click", downloadInventorySummary);
+    }
+
 
     if (summaryWarehouse) {
         summaryWarehouse.addEventListener(
@@ -2634,7 +2643,6 @@ function setupSummary() {
     }
 
 }
-
 
 // =====================================================
 // LOAD SUMMARY
@@ -2647,7 +2655,7 @@ async function loadInventorySummary() {
 
     summaryTableBody.innerHTML = `
         <tr>
-            <td colspan="6">
+            <td colspan="7">
                 Loading summary...
             </td>
         </tr>
@@ -2660,6 +2668,7 @@ async function loadInventorySummary() {
             .select(`
                 warehouse_location,
                 expiry_date,
+                batch_number,
                 quantity,
                 item_id,
                 master_items (
@@ -2700,7 +2709,7 @@ async function loadInventorySummary() {
 
         summaryTableBody.innerHTML = `
             <tr>
-                <td colspan="6">
+                <td colspan="7">
                     Error loading summary:
                     ${escapeHtml(error.message)}
                 </td>
@@ -2714,11 +2723,38 @@ async function loadInventorySummary() {
     const grouped =
         groupInventoryForSummary(data || []);
 
-
+    currentSummaryData = grouped;
     renderSummaryTable(grouped);
 
 }
 
+
+function downloadInventorySummary() {
+    if (!summaryTableBody) return;
+    const warehouseValue = summaryWarehouse?.value || "";
+    const rows = [];
+    currentSummaryData = currentSummaryData || [];
+    const summaryRows = currentSummaryData;
+    if (!summaryRows.length) {
+        alert("No Inventory Summary data to download. Please refresh the summary first.");
+        return;
+    }
+    const exportRows = summaryRows.map(row => ({
+        "Warehouse": row.warehouse || "",
+        "Item Code": row.item_code || "",
+        "Description": row.item_description || "",
+        "Category": row.category || "",
+        "Expiry Date": row.expiry_date || "",
+        "Batch Number": row.batch_number || "",
+        "Total Quantity": Number(row.quantity || 0)
+    }));
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    worksheet["!cols"] = [{wch:14},{wch:18},{wch:48},{wch:18},{wch:15},{wch:20},{wch:16}];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Inventory Summary");
+    const today = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(workbook, `Inventory_Summary${warehouseValue ? "_" + warehouseValue : ""}_${today}.xlsx`);
+}
 
 // =====================================================
 // GROUP INVENTORY
@@ -2746,9 +2782,11 @@ function groupInventoryForSummary(data) {
         const expiry =
             row.expiry_date || "";
 
+        const batch =
+            row.batch_number || "";
 
         const key =
-            `${warehouseValue}||${itemCode}||${expiry}`;
+            `${warehouseValue}||${itemCode}||${expiry}||${batch}`;
 
 
         if (!groups[key]) {
@@ -2769,6 +2807,9 @@ function groupInventoryForSummary(data) {
 
                 expiry_date:
                     expiry,
+
+                batch_number:
+                    batch,
 
                 quantity: 0
 
@@ -2801,7 +2842,7 @@ function renderSummaryTable(data) {
 
         summaryTableBody.innerHTML = `
             <tr>
-                <td colspan="6">
+                <td colspan="7">
                     No inventory found.
                 </td>
             </tr>
@@ -2875,6 +2916,8 @@ function renderSummaryTable(data) {
             <td>
                 ${renderExpiryBadge(row.expiry_date)}
             </td>
+
+            <td>${escapeHtml(row.batch_number || "")}</td>
 
             <td>
                 <strong>
@@ -3515,8 +3558,9 @@ function validateInboundRow(row) {
         return `Item Code ${row.itemCode} was not found in Masterlist.`;
     }
     if (!row.warehouse) return "Warehouse is required.";
+    if (!WAREHOUSE_LOCATIONS.includes(row.warehouse)) return `Unknown warehouse: ${row.warehouse}.`;
     if (!row.bin) return "Bin is required.";
-    if (!ALL_BINS.includes(row.bin)) return `Invalid Bin ${row.bin}. Please use a valid bin location.`;
+    if (!isValidBinForWarehouse(row.bin, row.warehouse)) return `Invalid Bin ${row.bin}. Expected format: ${row.warehouse}-A-1-001.`;
     if (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate) || Number.isNaN(new Date(row.expiryDate + "T00:00:00").getTime())) return "A valid Expiry Date is required.";
     if (row.quantity === "" || !Number.isFinite(Number(row.quantity)) || Number(row.quantity) <= 0) return "Quantity must be a number greater than 0.";
     return "";
@@ -3526,13 +3570,13 @@ function renderInboundPreview() {
     if (!inboundTableBody) return;
     inboundTableBody.innerHTML = "";
     if (!pendingInbound.length) {
-        inboundTableBody.innerHTML = '<tr><td colspan="5" class="empty-state">No inbound data loaded.</td></tr>';
+        inboundTableBody.innerHTML = '<tr><td colspan="6" class="empty-state">No inbound data loaded.</td></tr>';
         return;
     }
     pendingInbound.forEach((row, index) => {
         const validation = validateInboundRow(row);
         const tr = document.createElement("tr");
-        tr.innerHTML = `<td>${escapeHtml(row.itemCode)}</td><td>${escapeHtml(row.warehouse)}</td><td>${escapeHtml(row.bin)}</td><td>${escapeHtml(row.expiryDate)}</td><td>${Number(row.quantity || 0).toLocaleString()}</td>`;
+        tr.innerHTML = `<td>${escapeHtml(row.itemCode)}</td><td>${escapeHtml(row.warehouse)}</td><td>${escapeHtml(row.bin)}</td><td>${escapeHtml(row.expiryDate)}</td><td>${escapeHtml(row.batchNumber || "")}</td><td>${Number(row.quantity || 0).toLocaleString()}</td>`;
         if (validation) tr.title = `Excel row ${index + 2}: ${validation}`;
         inboundTableBody.appendChild(tr);
     });
@@ -3573,8 +3617,9 @@ function setupInboundUpload() {
                 const wh = String(getOutboundColumn(row, ["Warehouse", "Warehouse Location", "warehouse_location", "LOCATION"]) || "").trim().toUpperCase();
                 const bin = String(getOutboundColumn(row, ["Bin", "Bin Location", "bin_location", "BIN"]) || "").trim().toUpperCase();
                 const expiry = normalizeOutboundDate(getOutboundColumn(row, ["Expiry Date", "Expiry", "expiry_date", "EXPIRY DATE"]));
+                const batch = String(getOutboundColumn(row, ["Batch Number", "Batch No", "batch_number", "BATCH"]) || "").trim().toUpperCase();
                 const q = getOutboundColumn(row, ["Quantity", "Qty", "QTY", "quantity"]);
-                return { itemCode: code, warehouse: wh, bin, expiryDate: expiry, quantity: q === "" ? "" : Number(q) };
+                return { itemCode: code, warehouse: wh, bin, expiryDate: expiry, batchNumber: batch, quantity: q === "" ? "" : Number(q) };
             });
             renderInboundPreview();
             const invalid = pendingInbound.map((row, i) => ({ rowNumber: i + 2, error: validateInboundRow(row) })).filter(x => x.error);
@@ -3616,37 +3661,37 @@ async function processInbound() {
         showInboundMessage("Processing inbound and updating inventory...", "info");
         const { data: inventoryRows, error: inventoryError } = await supabaseClient
             .from("inventory")
-            .select("id,item_id,warehouse_location,bin_location,expiry_date,quantity");
+            .select("id,item_id,warehouse_location,bin_location,expiry_date,batch_number,quantity");
         if (inventoryError) throw inventoryError;
         const existingRows = inventoryRows || [];
         const planned = new Map();
         const masterByCode = new Map(masterItems.map(item => [String(item.item_code || "").trim().toUpperCase(), item]));
-        const keyFor = (itemId, wh, bin, expiry) => `${itemId}||${wh}||${bin}||${expiry}`;
+        const keyFor = (itemId, wh, bin, expiry, batch) => `${itemId}||${wh}||${bin}||${expiry}||${batch || ""}`;
         existingRows.forEach(row => {
-            const key = keyFor(row.item_id, String(row.warehouse_location || "").trim().toUpperCase(), String(row.bin_location || "").trim().toUpperCase(), normalizeOutboundDate(row.expiry_date));
-            if (!planned.has(key)) planned.set(key, { existingId: row.id, item_id: row.item_id, warehouse_location: row.warehouse_location, bin_location: row.bin_location, expiry_date: normalizeOutboundDate(row.expiry_date), quantity: Number(row.quantity || 0), isNew: false });
+            const key = keyFor(row.item_id, String(row.warehouse_location || "").trim().toUpperCase(), String(row.bin_location || "").trim().toUpperCase(), normalizeOutboundDate(row.expiry_date), row.batch_number || "");
+            if (!planned.has(key)) planned.set(key, { existingId: row.id, item_id: row.item_id, warehouse_location: row.warehouse_location, bin_location: row.bin_location, expiry_date: normalizeOutboundDate(row.expiry_date), batch_number: row.batch_number || "", quantity: Number(row.quantity || 0), isNew: false });
             else planned.get(key).quantity += Number(row.quantity || 0);
         });
         const inboundTotals = new Map();
         pendingInbound.forEach(row => {
             const item = masterByCode.get(row.itemCode);
-            const key = keyFor(item.id, row.warehouse, row.bin, row.expiryDate);
+            const key = keyFor(item.id, row.warehouse, row.bin, row.expiryDate, row.batchNumber);
             if (!inboundTotals.has(key)) inboundTotals.set(key, { item, row, quantity: 0 });
             inboundTotals.get(key).quantity += Number(row.quantity);
-            if (!planned.has(key)) planned.set(key, { item_id: item.id, warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, quantity: 0, isNew: true });
+            if (!planned.has(key)) planned.set(key, { item_id: item.id, warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, batch_number: row.batchNumber || "", quantity: 0, isNew: true });
             planned.get(key).quantity += Number(row.quantity);
         });
         // Save stock records first; log every inbound row afterward.
         for (const [key, incoming] of inboundTotals) {
             const target = planned.get(key);
             if (target.isNew) {
-                const { data, error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, quantity: incoming.quantity, created_by: user.id }).select("id").single();
+                const { data, error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id }).select("id").single();
                 if (error) throw error;
                 target.existingId = data.id;
                 target.isNew = false;
             } else {
                 // Existing record(s) with the exact key are consolidated into one record to avoid lost quantity.
-                const matches = existingRows.filter(r => String(r.item_id) === String(target.item_id) && String(r.warehouse_location || "").trim().toUpperCase() === String(target.warehouse_location || "").trim().toUpperCase() && String(r.bin_location || "").trim().toUpperCase() === String(target.bin_location || "").trim().toUpperCase() && normalizeOutboundDate(r.expiry_date) === target.expiry_date);
+                const matches = existingRows.filter(r => String(r.item_id) === String(target.item_id) && String(r.warehouse_location || "").trim().toUpperCase() === String(target.warehouse_location || "").trim().toUpperCase() && String(r.bin_location || "").trim().toUpperCase() === String(target.bin_location || "").trim().toUpperCase() && normalizeOutboundDate(r.expiry_date) === target.expiry_date && String(r.batch_number || "") === String(target.batch_number || ""));
                 const primary = matches[0];
                 const otherIds = matches.slice(1).map(r => r.id);
                 if (primary) {
@@ -3658,12 +3703,12 @@ async function processInbound() {
                         if (deleteError) throw deleteError;
                     }
                 } else {
-                    const { error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, quantity: incoming.quantity, created_by: user.id });
+                    const { error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id });
                     if (error) throw error;
                 }
             }
         }
-        const transactionRows = pendingInbound.map(row => ({ item_id: masterByCode.get(row.itemCode).id, transaction_type: "INBOUND", warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, quantity_change: Number(row.quantity), reference_no: "INBOUND-UPLOAD", created_by: user.id }));
+        const transactionRows = pendingInbound.map(row => ({ item_id: masterByCode.get(row.itemCode).id, transaction_type: "INBOUND", warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, batch_number: row.batchNumber || null, quantity_change: Number(row.quantity), reference_no: "INBOUND-UPLOAD", created_by: user.id }));
         const { error: txError } = await supabaseClient.from("inventory_transactions").insert(transactionRows);
         if (txError) throw txError;
         const count = pendingInbound.length;
@@ -3751,7 +3796,7 @@ function setupOutboundUpload() {
                         arrayBuffer,
                         {
                             type: "array",
-                            cellDates: true
+                            cellDates: false
                         }
                     );
 
@@ -4330,6 +4375,7 @@ async function processOutbound() {
                 warehouse_location: inv.warehouse_location,
                 bin_location: inv.bin_location,
                 expiry_date: inv.expiry_date,
+                batch_number: inv.batch_number || null,
                 quantity_change: -allocation.deduct,
                 created_by: user.id
             });

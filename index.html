@@ -85,8 +85,7 @@
       <div class="section-header"><div><h2>📦 Beginning Inventory</h2><p>Encode your beginning stock.</p></div></div>
       <div class="form-group"><label for="warehouse">Warehouse Location</label>
         <select id="warehouse">
-          <option value="">Select Warehouse</option><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option>
-          <option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="OTHER">OTHER</option>
+          <option value="">Select Warehouse</option><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option><option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="WMB2B">WMB2B</option><option value="WMPBBD">WMPBBD</option><option value="OTHER">OTHER</option>
         </select>
       </div>
       <div class="form-grid">
@@ -97,14 +96,15 @@
         <div class="form-group"><label for="itemDescription">Item Description</label><input type="text" id="itemDescription" readonly></div>
         <div class="form-group"><label for="category">Category</label><input type="text" id="category" readonly></div>
         <div class="form-group"><label for="binLocation">Bin Location</label><div class="search-wrapper">
-          <input type="text" id="binLocation" placeholder="Type Bin e.g. A1-001" autocomplete="off" maxlength="6"><div id="binSuggestions" class="suggestions"></div>
-        </div><small>Valid bins: A1-001 to I5-027</small></div>
+          <input type="text" id="binLocation" placeholder="Select warehouse, e.g. WMAIN-A-1-001" autocomplete="off" maxlength="24"><div id="binSuggestions" class="suggestions"></div>
+        </div><small>Format follows the selected warehouse, e.g. WMAIN-A-1-001.</small></div>
         <div class="form-group"><label for="expiryDate">Expiry Date</label><input type="date" id="expiryDate"></div>
+        <div class="form-group"><label for="batchNumber">Batch Number</label><input type="text" id="batchNumber" placeholder="Enter batch / lot number (optional)"></div>
         <div class="form-group"><label for="quantity">Beginning Quantity</label><input type="number" id="quantity" min="0" step="0.01" placeholder="Enter quantity"></div>
       </div>
       <div class="button-row"><button id="addInventoryRowBtn" class="primary-btn">➕ ADD TO TABLE</button><button id="clearFormBtn" class="secondary-btn">CLEAR</button></div>
       <p id="inventoryMessage" class="message"></p>
-      <div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Warehouse</th><th>Bin</th><th>Expiry</th><th>Quantity</th><th>Action</th></tr></thead><tbody id="pendingInventoryTableBody"></tbody></table></div>
+      <div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Warehouse</th><th>Bin</th><th>Batch No.</th><th>Expiry</th><th>Quantity</th><th>Action</th></tr></thead><tbody id="pendingInventoryTableBody"></tbody></table></div>
       <div class="button-row"><button id="saveInventoryBtn" class="primary-btn">💾 SAVE ALL</button></div>
     </div>
   </section>
@@ -118,7 +118,7 @@
         <div class="form-grid">
           <div class="form-group"><label for="transferFromWarehouse">Warehouse</label><select id="transferFromWarehouse"><option value="">Select Warehouse</option></select></div>
           <div class="form-group"><label for="transferFromBin">Bin</label><div class="search-wrapper">
-            <input id="transferFromBin" type="text" placeholder="e.g. B5-001" autocomplete="off" maxlength="6"><div id="transferFromBinSuggestions" class="suggestions"></div>
+            <input id="transferFromBin" type="text" placeholder="e.g. WMAIN-A-1-001" autocomplete="off" maxlength="24"><div id="transferFromBinSuggestions" class="suggestions"></div>
           </div></div>
           <div class="form-group full-width"><label for="transferItemSearch">Item</label><div class="search-wrapper">
             <input id="transferItemSearch" type="text" placeholder="Search item code or description..." autocomplete="off"><div id="transferItemSuggestions" class="suggestions"></div>
@@ -126,6 +126,7 @@
           <div class="form-group"><label for="transferItemCode">Item Code</label><input id="transferItemCode" type="text" readonly></div>
           <div class="form-group"><label for="transferItemDescription">Description</label><input id="transferItemDescription" type="text" readonly></div>
           <div class="form-group"><label for="transferExpiry">Expiry</label><input id="transferExpiry" type="date" readonly></div>
+          <div class="form-group"><label for="transferBatchNumber">Batch Number</label><select id="transferBatchNumber"><option value="">Select Batch</option></select></div>
         </div>
         <div class="available-box">Available: <strong id="transferAvailable">0</strong></div>
       </div>
@@ -137,7 +138,7 @@
         <div class="form-grid">
           <div class="form-group"><label for="transferToWarehouse">Warehouse</label><select id="transferToWarehouse"><option value="">Select Warehouse</option></select></div>
           <div class="form-group"><label for="transferToBin">Bin</label><div class="search-wrapper">
-            <input id="transferToBin" type="text" placeholder="e.g. B1-002" autocomplete="off" maxlength="6"><div id="transferToBinSuggestions" class="suggestions"></div>
+            <input id="transferToBin" type="text" placeholder="e.g. WMB2B-A-1-001" autocomplete="off" maxlength="24"><div id="transferToBinSuggestions" class="suggestions"></div>
           </div></div>
         </div>
       </div>
@@ -171,7 +172,7 @@
       <div class="form-group"><label for="inventorySearch">Search Item Code / Description</label><input type="text" id="inventorySearch" placeholder="Type item code or description..."></div>
     </div>
     <p id="inventoryFilterMessage" class="message"></p>
-    <div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Warehouse</th><th>Bin</th><th>Expiry</th><th>Quantity</th><th>Photo</th><th class="admin-only">Actions</th></tr></thead><tbody id="inventoryTableBody"></tbody></table></div>
+    <div class="table-wrapper"><table><thead><tr><th>Item Code</th><th>Description</th><th>Warehouse</th><th>Bin</th><th>Expiry</th><th>Batch No.</th><th>Quantity</th><th>Photo</th><th class="admin-only">Actions</th></tr></thead><tbody id="inventoryTableBody"></tbody></table></div>
   </div></section>
 
   <div id="productPhotoModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="productPhotoTitle">
@@ -192,9 +193,10 @@
       <div class="form-grid">
         <div class="form-group full-width"><label for="editItemCode">Item Code</label><select id="editItemCode"></select></div>
         <div class="form-group"><label for="editItemDescription">Description</label><input id="editItemDescription" type="text" readonly></div>
-        <div class="form-group"><label for="editWarehouse">Warehouse</label><select id="editWarehouse"><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option><option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="OTHER">OTHER</option></select></div>
-        <div class="form-group"><label for="editBin">Bin</label><input id="editBin" type="text" maxlength="6"></div>
+        <div class="form-group"><label for="editWarehouse">Warehouse</label><select id="editWarehouse"><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option><option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="WMB2B">WMB2B</option><option value="WMPBBD">WMPBBD</option><option value="OTHER">OTHER</option></select></div>
+        <div class="form-group"><label for="editBin">Bin</label><input id="editBin" type="text" maxlength="24" placeholder="e.g. WMAIN-A-1-001"></div>
         <div class="form-group"><label for="editExpiry">Expiry Date</label><input id="editExpiry" type="date"></div>
+        <div class="form-group"><label for="editBatchNumber">Batch Number</label><input id="editBatchNumber" type="text" placeholder="Batch / Lot No. (optional)"></div>
         <div class="form-group"><label for="editQuantity">Quantity</label><input id="editQuantity" type="number" min="0" step="0.01"></div>
       </div>
       <p id="editInventoryMessage" class="message"></p>
@@ -310,18 +312,17 @@
 
   <section id="summarySection" class="system-section hidden">
     <div class="section-header"><div><h2>📈 Inventory Summary</h2><p>Total quantity per warehouse, item and expiry date.</p></div>
-    <div class="button-row compact-actions"><button id="refreshSummaryBtn" class="secondary-btn">🔄 Refresh</button><button id="resetSummaryBtn" class="danger-btn">🗑️ RESET ALL</button></div></div>   
+    <div class="button-row compact-actions"><button id="refreshSummaryBtn" class="secondary-btn">🔄 Refresh</button><button id="downloadSummaryBtn" class="secondary-btn">📥 Download Excel</button><button id="resetSummaryBtn" class="danger-btn">🗑️ RESET ALL</button></div></div>   
     <div class="form-grid summary-filter-grid"><div class="form-group"><label for="summaryWarehouse">Filter by Warehouse</label>
 
     <select id="summaryWarehouse">
-          <option value="">All Warehouses</option><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option>
-          <option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="OTHER">OTHER</option>
+          <option value="">All Warehouses</option><option value="WMECOM">WMECOM</option><option value="WMLAZ">WMLAZ</option><option value="WMSHOP">WMSHOP</option><option value="WMAIN">WMAIN</option><option value="WMBBD">WMBBD</option><option value="WMB2B">WMB2B</option><option value="WMPBBD">WMPBBD</option><option value="OTHER">OTHER</option>
         </select>
       </div>
 
     </div>
 
-    <div class="table-wrapper"><table><thead><tr><th>Warehouse</th><th>Item Code</th><th>Description</th><th>Category</th><th>Expiry Date</th><th>Total Quantity</th></tr></thead><tbody id="summaryTableBody"></tbody></table></div>
+    <div class="table-wrapper"><table><thead><tr><th>Warehouse</th><th>Item Code</th><th>Description</th><th>Category</th><th>Expiry Date</th><th>Batch Number</th><th>Total Quantity</th></tr></thead><tbody id="summaryTableBody"></tbody></table></div>
   </div></section>
 <section id="inboundSection" class="system-section hidden">
     <div class="card">
@@ -359,6 +360,7 @@
                         <th>Warehouse</th>
                         <th>Bin</th>
                         <th>Expiry Date</th>
+                        <th>Batch Number</th>
                         <th>Quantity</th>
                     </tr>
                 </thead>
