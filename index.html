@@ -6,11 +6,11 @@
 <title>NCCI Warehouse Inventory</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="auth-logged-out">
 <header class="topbar">
   <div><h1>📦 NCCI WAREHOUSE INVENTORY</h1>
   <p>Junry Amadeo System</p></div>
-  <div class="user-area"><span id="userEmail">Not logged in</span><span id="userRoleBadge" class="role-badge hidden"></span><button id="themeToggleBtn" class="theme-toggle-btn" type="button" aria-pressed="false">🌙 Dark Mode</button><button id="logoutBtn" class="logout-btn">Logout</button></div>
+  <div class="user-area logged-out"><span id="userEmail">Not logged in</span><span id="userRoleBadge" class="role-badge hidden"></span><button id="themeToggleBtn" class="theme-toggle-btn" type="button" aria-pressed="false">🌙 Dark Mode</button><button id="logoutBtn" class="logout-btn">Logout</button></div>
 </header>
 
 <main class="container">
@@ -38,6 +38,7 @@
     <button class="menu-btn" data-section="outboundSection">📤 Outbound Upload</button>
     <button class="menu-btn" data-section="inboundSection">📥 Inbound Upload</button>
     <button class="menu-btn" data-section="summarySection">📈 Inventory Summary</button>
+    <button class="menu-btn" data-section="analyticsSection">📊 Warehouse Analytics</button>
     
     </div>
     <div class="sidebar-footer"><span class="sidebar-footer-dot"></span> Inventory Management</div>
@@ -78,6 +79,31 @@
         <div class="stat-note">Within the next 30 days</div>
       </article>
     </div>
+
+
+  </section>
+
+  <section id="analyticsSection" class="system-section hidden">
+    <div class="analytics-page-wrap">    <section class="analytics-panel" aria-label="Warehouse analytics">
+      <div class="analytics-title-row"><div><p class="dashboard-eyebrow">INVENTORY INTELLIGENCE</p><h2>Warehouse Analytics</h2><p class="analytics-subtitle">Monitor stock distribution, high-volume items and expiry risks.</p></div><button type="button" id="refreshAnalyticsBtn" class="secondary-btn">↻ Refresh Analytics</button></div>
+      <div class="analytics-filters">
+        <div class="form-group"><label for="analyticsWarehouseFilter">Warehouse</label><select id="analyticsWarehouseFilter"><option value="">All Warehouses</option></select></div>
+        <div class="form-group"><label for="analyticsCategoryFilter">Category</label><select id="analyticsCategoryFilter"><option value="">All Categories</option></select></div>
+        <div class="form-group"><label for="analyticsExpiryFilter">Expiry Monitoring</label><select id="analyticsExpiryFilter"><option value="all">All expiry dates</option><option value="expired">Expired</option><option value="30">Within 30 days</option><option value="60">Within 60 days</option><option value="90">Within 90 days</option><option value="no-expiry">No expiry date</option></select></div>
+      </div>
+      <div class="analytics-grid">
+        <article class="analytics-card distribution-card"><div class="analytics-card-heading"><div><h3>Stock Distribution by Location</h3><p>Share of total available quantity</p></div><span class="chart-tag">QUANTITY</span></div><div class="donut-layout"><canvas id="warehouseDonutChart" width="340" height="280" aria-label="Stock distribution pie chart"></canvas><div id="warehouseDonutLegend" class="chart-legend"><span class="muted">Loading data…</span></div></div></article>
+        <article class="analytics-card top-items-card"><div class="analytics-card-heading"><div><h3>Top 10 Items</h3><p>Highest quantity in selected location</p></div><span class="chart-tag">BY ITEM</span></div><div class="top-items-controls"><label for="topItemsWarehouseFilter">Location</label><select id="topItemsWarehouseFilter"><option value="">All Warehouses</option></select></div><div id="topItemsChart" class="top-items-chart"><span class="muted">Loading data…</span></div></article>
+        <article class="analytics-card category-analytics-card"><div class="analytics-card-heading"><div><h3>Stock by Category</h3><p>Quantity mix across product categories</p></div><span class="chart-tag">CATEGORY</span></div><div id="categoryStockChart" class="category-stock-chart"><span class="muted">Loading category data…</span></div></article>
+        <article class="analytics-card lowest-stock-card"><div class="analytics-card-heading"><div><h3>Lowest Stock Items</h3><p>Items with the smallest positive on-hand quantities</p></div><span class="chart-tag chart-tag-alert">REVIEW</span></div><div id="lowestStockList" class="lowest-stock-list"><span class="muted">Loading stock data…</span></div></article>
+        <article class="analytics-card outbound-analytics-card"><div class="analytics-card-heading"><div><h3>Monthly Outbound Trend</h3><p>Outbound quantity over the last 6 months</p></div><span class="chart-tag">OUTBOUND</span></div><div id="monthlyOutboundChart" class="monthly-outbound-chart"><span class="muted">Loading outbound history…</span></div></article>
+        <article class="analytics-card expiry-card"><div class="analytics-card-heading"><div><h3>Expiry Watchlist</h3><p>Batch-level stock requiring attention</p></div><span class="chart-tag chart-tag-alert">ACTION NEEDED</span></div><div class="expiry-kpis"><div><strong id="expiredQtyKpi">0</strong><span>Expired qty</span></div><div><strong id="expiring30Kpi">0</strong><span>0–30 days</span></div><div><strong id="expiring60Kpi">0</strong><span>31–60 days</span></div><div><strong id="expiring90Kpi">0</strong><span>61–90 days</span></div></div><div class="table-wrapper analytics-table-wrap"><table class="analytics-table"><thead><tr><th>Item</th><th>Warehouse / Batch</th><th>Expiry</th><th>Days left</th><th>Qty</th></tr></thead><tbody id="expiryWatchlistBody"><tr><td colspan="5">Loading expiry records…</td></tr></tbody></table></div></article>
+
+        <article class="analytics-card depletion-card"><div class="analytics-card-heading"><div><h3>Stock Runway & Sell-through Target</h3><p>Estimated run-out date and required outbound pace per item/location</p></div><span class="chart-tag">DAILY / MONTHLY</span></div><div class="table-wrapper analytics-table-wrap"><table class="analytics-table"><thead><tr><th>Item / Location</th><th>Available</th><th>Avg. outbound/day</th><th>Est. run-out</th><th>Expiry</th><th>Target/day</th><th>Target/30 days</th></tr></thead><tbody id="stockRunwayBody"><tr><td colspan="7">Loading stock runway…</td></tr></tbody></table></div><p class="analytics-footnote">Targets are the minimum average quantity to move to clear the remaining expiring batch stock by its expiry date. Run-out estimates use recent outbound history; if there is no history, they are shown as unavailable.</p></article>
+        <article class="analytics-card monthly-top-card"><div class="analytics-card-heading"><div><h3>Top 10 Outbound Items per Month</h3><p>Most issued / sold items, grouped by warehouse and month</p></div><span class="chart-tag">MONTHLY RANKING</span></div><div class="top-items-controls"><label for="monthlyTopWarehouseFilter">Location</label><select id="monthlyTopWarehouseFilter"><option value="">All Warehouses</option></select><label for="monthlyTopMonthFilter">Month</label><select id="monthlyTopMonthFilter"><option value="">Latest available month</option></select></div><div class="table-wrapper analytics-table-wrap"><table class="analytics-table"><thead><tr><th>Rank</th><th>Item</th><th>Warehouse</th><th>Outbound Qty</th></tr></thead><tbody id="monthlyTopItemsBody"><tr><td colspan="4">Loading monthly rankings…</td></tr></tbody></table></div></article>
+      </div><p class="analytics-footnote">Percentages use positive on-hand quantities within the selected filters. Expiry alerts are calculated per inventory batch/record.</p>
+    </section>
+    </div>
   </section>
 
   <section id="inventorySection" class="system-section">
@@ -98,7 +124,7 @@
         <div class="form-group"><label for="binLocation">Bin Location</label><div class="search-wrapper">
           <input type="text" id="binLocation" placeholder="Select warehouse, e.g. WMAIN-A-1-001" autocomplete="off" maxlength="24"><div id="binSuggestions" class="suggestions"></div>
         </div><small>Format follows the selected warehouse, e.g. WMAIN-A-1-001.</small></div>
-        <div class="form-group"><label for="expiryDate">Expiry Date</label><input type="date" id="expiryDate"></div>
+        <div class="form-group"><label for="expiryDate">Expiry Date <span class="optional-label">(Coffee items only)</span></label><input type="date" id="expiryDate"><small>Required for Coffee, Coffee Bundle and Coffee Subscription only.</small></div>
         <div class="form-group"><label for="batchNumber">Batch Number</label><input type="text" id="batchNumber" placeholder="Enter batch / lot number (optional)"></div>
         <div class="form-group"><label for="quantity">Beginning Quantity</label><input type="number" id="quantity" min="0" step="0.01" placeholder="Enter quantity"></div>
       </div>
@@ -312,7 +338,7 @@
 
   <section id="summarySection" class="system-section hidden">
     <div class="section-header"><div><h2>📈 Inventory Summary</h2><p>Total quantity per warehouse, item and expiry date.</p></div>
-    <div class="button-row compact-actions"><button id="refreshSummaryBtn" class="secondary-btn">🔄 Refresh</button><button id="downloadSummaryBtn" class="secondary-btn">📥 Download Excel</button><button id="resetSummaryBtn" class="danger-btn">🗑️ RESET ALL</button></div></div>   
+    <div class="button-row compact-actions"><button id="refreshSummaryBtn" class="secondary-btn">🔄 Refresh</button><button id="downloadSummaryBtn" class="secondary-btn">📥 Download Excel</button><button id="downloadAgingReportBtn" class="primary-btn">📊 Download Coffee Aging Report</button><button id="resetSummaryBtn" class="danger-btn">🗑️ RESET ALL</button></div></div>   
     <div class="form-grid summary-filter-grid"><div class="form-group"><label for="summaryWarehouse">Filter by Warehouse</label>
 
     <select id="summaryWarehouse">
@@ -384,7 +410,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

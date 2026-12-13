@@ -28,6 +28,7 @@ let selectedItem = null;
 
 let pendingInventory = [];
 let currentSummaryData = [];
+let currentOutboundAnalyticsData = [];
 let currentInventoryData = [];
 let currentUserRole = "admin";
 
@@ -161,6 +162,7 @@ const refreshSummaryBtn =
 const resetSummaryBtn =
     document.getElementById("resetSummaryBtn");
 const downloadSummaryBtn = document.getElementById("downloadSummaryBtn");
+const downloadAgingReportBtn = document.getElementById("downloadAgingReportBtn");
 
 
 // Outbound Upload
@@ -277,6 +279,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     setupBinSearch();
 
     setupSummary();
+    setupWarehouseAnalytics();
     setupTransfer();
     fillTransferWarehouses();
 
@@ -433,6 +436,9 @@ function setupMenu() {
 
             if (targetSection === "summarySection") {
                 await loadInventorySummary();
+            }
+            if (targetSection === "analyticsSection") {
+                await loadInventory();
             }
 
             if (targetSection === "transferSection" && isAdmin()) {
@@ -748,19 +754,23 @@ async function login() {
 
 
 async function logout() {
-
-    await supabaseClient.auth.signOut();
-
+    // Immediately conceal the authenticated workspace before waiting for the network.
+    document.body.classList.add("auth-logged-out");
     appSection.classList.add("hidden");
+    appSection.style.display = "none";
     loginSection.classList.remove("hidden");
-
+    loginSection.style.display = "block";
+    try { await supabaseClient.auth.signOut(); }
+    catch (error) { console.error("Logout error:", error); }
     userEmail.textContent = "Not logged in";
+    const userArea = document.querySelector(".user-area");
+    if (userArea) userArea.classList.add("logged-out");
     currentUserRole = "admin";
+    currentInventoryData = []; currentSummaryData = []; currentOutboundAnalyticsData = []; masterItems = []; pendingInventory = [];
     if (userRoleBadge) { userRoleBadge.textContent = ""; userRoleBadge.classList.add("hidden"); userRoleBadge.classList.remove("admin", "viewer"); }
-
-    emailInput.value = "";
-    passwordInput.value = "";
-
+    emailInput.value = ""; passwordInput.value = "";
+    document.querySelectorAll("#appSection input, #appSection select, #appSection textarea").forEach(el => { if (el.type !== "file") el.value = ""; });
+    document.querySelectorAll("#appSection tbody").forEach(el => el.innerHTML = "");
 }
 
 
@@ -776,10 +786,10 @@ async function checkLogin() {
         showApplication(session.user);
 
     } else {
-
-        loginSection.classList.remove("hidden");
-        appSection.classList.add("hidden");
-
+        document.body.classList.add("auth-logged-out");
+        loginSection.classList.remove("hidden"); loginSection.style.display = "block";
+        appSection.classList.add("hidden"); appSection.style.display = "none";
+        const userArea = document.querySelector(".user-area"); if (userArea) userArea.classList.add("logged-out");
     }
 
 }
@@ -787,8 +797,13 @@ async function checkLogin() {
 
 async function showApplication(user) {
 
+    document.body.classList.remove("auth-logged-out");
+    const userArea = document.querySelector(".user-area");
+    if (userArea) userArea.classList.remove("logged-out");
     loginSection.classList.add("hidden");
+    loginSection.style.display = "none";
     appSection.classList.remove("hidden");
+    appSection.style.display = "grid";
 
     userEmail.textContent =
         user.email || "Logged in";
@@ -812,9 +827,11 @@ supabaseClient.auth.onAuthStateChange(
 
         } else {
 
-            loginSection.classList.remove("hidden");
-            appSection.classList.add("hidden");
-
+            document.body.classList.add("auth-logged-out");
+            loginSection.classList.remove("hidden"); loginSection.style.display = "block";
+            appSection.classList.add("hidden"); appSection.style.display = "none";
+            const userArea = document.querySelector(".user-area"); if (userArea) userArea.classList.add("logged-out");
+            currentInventoryData = []; currentSummaryData = []; currentOutboundAnalyticsData = []; masterItems = []; pendingInventory = [];
         }
 
     }
@@ -1369,6 +1386,14 @@ function selectBin(bin) {
 }
 
 
+function itemRequiresExpiry(item) {
+    const category = String(item?.category || "").toLowerCase();
+    const description = String(item?.item_description || item?.description || "").toLowerCase();
+    const combined = `${category} ${description}`;
+    return /coffee|cof\b|bundle|subscription/.test(combined);
+}
+function selectedItemRequiresExpiry() { return itemRequiresExpiry(selectedItem || { category: category?.value, item_description: itemDescription?.value }); }
+
 // =====================================================
 // ADD INVENTORY TO PENDING TABLE
 // =====================================================
@@ -1429,8 +1454,8 @@ function addInventoryToPendingTable() {
     }
 
 
-    // Check expiry
-    if (!expiryDate.value) {
+    // Expiry is required only for coffee, coffee bundle and coffee subscription items.
+    if (selectedItemRequiresExpiry() && !expiryDate.value) {
 
         showMessage(
             inventoryMessage,
@@ -1952,7 +1977,9 @@ async function loadInventory() {
         }
 
         currentInventoryData = allRows;
+        await loadOutboundAnalyticsData();
         updateDashboardCards(currentInventoryData);
+        renderWarehouseAnalytics(currentInventoryData);
         populateInventoryLocationFilter(currentInventoryData);
         applyInventoryFilters();
         return true;
@@ -1962,7 +1989,9 @@ async function loadInventory() {
             inventoryFilterMessage.textContent = "Unable to load inventory: " + (error.message || "Unknown error");
         }
         currentInventoryData = [];
+        currentOutboundAnalyticsData = [];
         updateDashboardCards(currentInventoryData);
+        renderWarehouseAnalytics(currentInventoryData);
         applyInventoryFilters();
         return false;
     }
@@ -2184,6 +2213,143 @@ function updateDashboardCards(data) {
     setText("dashboardTotalQuantity", totalQuantity.toLocaleString(undefined, { maximumFractionDigits: 2 }));
     setText("dashboardWarehouses", warehouses.size.toLocaleString());
     setText("dashboardExpiringSoon", expiringSoon.toLocaleString());
+}
+
+// =====================================================
+// WAREHOUSE ANALYTICS
+// =====================================================
+function setupWarehouseAnalytics() {
+    ["analyticsWarehouseFilter", "analyticsCategoryFilter", "analyticsExpiryFilter", "topItemsWarehouseFilter", "monthlyTopWarehouseFilter", "monthlyTopMonthFilter"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("change", () => renderWarehouseAnalytics(currentInventoryData));
+    });
+    document.getElementById("refreshAnalyticsBtn")?.addEventListener("click", () => loadInventory());
+}
+
+function analyticsDaysToExpiry(value) {
+    if (!value) return null;
+    const d = new Date(`${String(value).slice(0,10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return null;
+    const today = new Date(); today.setHours(0,0,0,0);
+    return Math.ceil((d.getTime() - today.getTime()) / 86400000);
+}
+function analyticsEsc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+function renderWarehouseAnalytics(sourceRows) {
+    const rows = Array.isArray(sourceRows) ? sourceRows : [];
+    const warehouseSelect = document.getElementById("analyticsWarehouseFilter");
+    const categorySelect = document.getElementById("analyticsCategoryFilter");
+    const topWarehouseSelect = document.getElementById("topItemsWarehouseFilter");
+    if (!warehouseSelect || !categorySelect || !topWarehouseSelect) return;
+    const warehouses = [...new Set(rows.map(r => r.warehouse_location).filter(Boolean))].sort();
+    const categories = [...new Set(rows.map(r => r.master_items?.category).filter(Boolean))].sort();
+    const refill = (el, values, firstLabel) => {
+        const previous = el.value;
+        el.innerHTML = `<option value="">${firstLabel}</option>` + values.map(v => `<option value="${analyticsEsc(v)}">${analyticsEsc(v)}</option>`).join("");
+        if (values.includes(previous)) el.value = previous;
+    };
+    refill(warehouseSelect, warehouses, "All Warehouses");
+    refill(topWarehouseSelect, warehouses, "All Warehouses");
+    refill(categorySelect, categories, "All Categories");
+    const wh = warehouseSelect.value, cat = categorySelect.value, expiryMode = document.getElementById("analyticsExpiryFilter")?.value || "all";
+    let filtered = rows.filter(r => (!wh || r.warehouse_location === wh) && (!cat || r.master_items?.category === cat));
+    if (expiryMode === "no-expiry") filtered = filtered.filter(r => !r.expiry_date);
+    else if (expiryMode !== "all") filtered = filtered.filter(r => { const days = analyticsDaysToExpiry(r.expiry_date); if (days === null) return false; if (expiryMode === "expired") return days < 0; return days >= 0 && days <= Number(expiryMode); });
+    drawWarehouseDonut(filtered);
+    drawTopItems(filtered, topWarehouseSelect.value);
+    drawExpiryWatchlist(filtered);
+    drawCategoryStock(filtered);
+    drawLowestStock(filtered);
+    drawMonthlyOutbound(wh);
+    drawStockRunway(filtered);
+    drawMonthlyTopItems(wh);
+}
+function drawWarehouseDonut(rows) {
+    const canvas = document.getElementById("warehouseDonutChart"), legend = document.getElementById("warehouseDonutLegend");
+    if (!canvas || !legend) return;
+    const totals = new Map(); rows.forEach(r => { const q = Number(r.quantity) || 0; if (q > 0) totals.set(r.warehouse_location || "Unassigned", (totals.get(r.warehouse_location || "Unassigned") || 0) + q); });
+    const entries = [...totals.entries()].sort((a,b) => b[1]-a[1]); const total = entries.reduce((s,e)=>s+e[1],0);
+    const ctx = canvas.getContext("2d"), dpr = window.devicePixelRatio || 1, w = Math.max(260, canvas.clientWidth || 320), h = 250;
+    canvas.width = w*dpr; canvas.height = h*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
+    const colors = ["#3269e8","#16b8a6","#9274df","#e4a23b","#e46b83","#5b9cae","#8493a8","#b0a2e8"];
+    if (!total) { ctx.beginPath(); ctx.arc(w/2, h/2, 76, 0, Math.PI*2); ctx.strokeStyle="#e7edf5"; ctx.lineWidth=28; ctx.stroke(); ctx.fillStyle="#718096"; ctx.font="13px sans-serif"; ctx.textAlign="center"; ctx.fillText("No stock data",w/2,h/2+5); legend.innerHTML='<span class="muted">No positive stock quantities for these filters.</span>'; return; }
+    let angle=-Math.PI/2; entries.forEach(([name,value],i)=>{const sweep=value/total*Math.PI*2;ctx.beginPath();ctx.arc(w/2,h/2,78,angle,angle+sweep);ctx.strokeStyle=colors[i%colors.length];ctx.lineWidth=28;ctx.lineCap="butt";ctx.stroke();angle+=sweep;});
+    ctx.fillStyle=getComputedStyle(document.body).getPropertyValue("--ink")||"#17243a";ctx.font="700 20px sans-serif";ctx.textAlign="center";ctx.fillText(total.toLocaleString(undefined,{maximumFractionDigits:2}),w/2,h/2+2);ctx.font="12px sans-serif";ctx.fillStyle="#718096";ctx.fillText("Total quantity",w/2,h/2+22);
+    legend.innerHTML=entries.map(([name,value],i)=>`<div class="legend-row"><span class="legend-name"><i style="background:${colors[i%colors.length]}"></i>${analyticsEsc(name)}</span><strong>${(value/total*100).toFixed(1)}%</strong><small>${value.toLocaleString()}</small></div>`).join("");
+}
+function drawTopItems(rows, selectedWarehouse) {
+    const root=document.getElementById("topItemsChart"); if(!root)return;
+    const source=rows.filter(r=>!selectedWarehouse||r.warehouse_location===selectedWarehouse), sums=new Map();
+    source.forEach(r=>{const code=r.master_items?.item_code||r.item_id||"Unknown";const entry=sums.get(code)||{code,description:r.master_items?.item_description||"",qty:0};entry.qty+=Math.max(0,Number(r.quantity)||0);sums.set(code,entry);});
+    const top=[...sums.values()].sort((a,b)=>b.qty-a.qty).slice(0,10), max=top[0]?.qty||0;
+    if(!top.length){root.innerHTML='<p class="muted">No item quantities match the selected filters.</p>';return;}
+    root.innerHTML=top.map((it,i)=>`<div class="top-item-row"><div class="top-item-label"><span>${i+1}. ${analyticsEsc(it.code)}</span><strong>${it.qty.toLocaleString(undefined,{maximumFractionDigits:2})}</strong></div><div class="top-item-track"><span style="width:${max?it.qty/max*100:0}%"></span></div><small>${analyticsEsc(it.description)}</small></div>`).join("");
+}
+function drawCategoryStock(rows) {
+    const root=document.getElementById("categoryStockChart");if(!root)return;
+    const totals=new Map();rows.forEach(r=>{const name=r.master_items?.category||"Uncategorized",qty=Math.max(0,Number(r.quantity)||0);totals.set(name,(totals.get(name)||0)+qty);});
+    const items=[...totals.entries()].sort((a,b)=>b[1]-a[1]),max=items[0]?.[1]||0;
+    root.innerHTML=items.length?items.map(([name,qty])=>`<div class="category-stock-row"><div><span>${analyticsEsc(name)}</span><strong>${qty.toLocaleString(undefined,{maximumFractionDigits:2})}</strong></div><div class="top-item-track"><span style="width:${max?qty/max*100:0}%"></span></div></div>`).join(""):'<p class="muted">No category quantities found.</p>';
+}
+function drawLowestStock(rows) {
+    const root=document.getElementById("lowestStockList");if(!root)return;
+    const totals=new Map();rows.forEach(r=>{const code=r.master_items?.item_code||r.item_id||"Unknown",entry=totals.get(code)||{code,description:r.master_items?.item_description||"",qty:0};entry.qty+=Number(r.quantity)||0;totals.set(code,entry);});
+    const lowest=[...totals.values()].filter(x=>x.qty>0).sort((a,b)=>a.qty-b.qty).slice(0,10);
+    root.innerHTML=lowest.length?lowest.map((x,i)=>`<div class="lowest-stock-row"><span class="lowest-rank">${i+1}</span><div class="lowest-stock-name"><strong>${analyticsEsc(x.code)}</strong><small>${analyticsEsc(x.description)}</small></div><b>${x.qty.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>`).join(""):'<p class="muted">No positive stock quantities found.</p>';
+}
+
+async function loadOutboundAnalyticsData() {
+    const since = new Date(); since.setMonth(since.getMonth()-5,1); since.setHours(0,0,0,0);
+    try {
+        const { data, error } = await supabaseClient.from("inventory_transactions").select("created_at,warehouse_location,quantity_change,transaction_type,item_id,master_items(item_code,item_description,category)").eq("transaction_type","OUTBOUND").gte("created_at",since.toISOString()).order("created_at",{ascending:true});
+        if (error) throw error;
+        currentOutboundAnalyticsData = Array.isArray(data) ? data : [];
+        populateMonthlyTopFilters();
+    } catch (error) {
+        console.warn("Monthly outbound analytics unavailable:",error);
+        currentOutboundAnalyticsData = [];
+    }
+}
+function drawMonthlyOutbound(warehouseFilter) {
+    const root=document.getElementById("monthlyOutboundChart"); if(!root)return;
+    const now=new Date(), months=[];
+    for(let i=5;i>=0;i--){const d=new Date(now.getFullYear(),now.getMonth()-i,1);months.push({key:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,label:d.toLocaleDateString(undefined,{month:"short"}),qty:0});}
+    const lookup=new Map(months.map(m=>[m.key,m]));
+    (currentOutboundAnalyticsData||[]).forEach(r=>{if(warehouseFilter&&r.warehouse_location!==warehouseFilter)return;const d=new Date(r.created_at);if(Number.isNaN(d.getTime()))return;const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;const m=lookup.get(key);if(m)m.qty+=Math.abs(Number(r.quantity_change)||0);});
+    const max=Math.max(...months.map(m=>m.qty),0);
+    if(!currentOutboundAnalyticsData.length){root.innerHTML='<p class="muted">No outbound transaction history is available for the last six months, or access to transaction history is restricted.</p>';return;}
+    root.innerHTML=`<div class="outbound-bars">${months.map(m=>`<div class="outbound-bar-col"><strong>${m.qty.toLocaleString(undefined,{maximumFractionDigits:0})}</strong><div class="outbound-bar-track"><i style="height:${max?Math.max(3,m.qty/max*100):3}%"></i></div><span>${m.label}</span></div>`).join("")}</div>`;
+}
+
+function populateMonthlyTopFilters() {
+    const wh=document.getElementById("monthlyTopWarehouseFilter"), mo=document.getElementById("monthlyTopMonthFilter");
+    if(wh){const vals=[...new Set((currentOutboundAnalyticsData||[]).map(x=>x.warehouse_location).filter(Boolean))].sort();const prev=wh.value;wh.innerHTML='<option value="">All Warehouses</option>'+vals.map(v=>`<option value="${analyticsEsc(v)}">${analyticsEsc(v)}</option>`).join("");if(vals.includes(prev))wh.value=prev;}
+    if(mo){const vals=[...new Set((currentOutboundAnalyticsData||[]).map(x=>{const d=new Date(x.created_at);return Number.isNaN(d.getTime())?"":`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`} ).filter(Boolean))].sort().reverse();const prev=mo.value;mo.innerHTML='<option value="">Latest available month</option>'+vals.map(v=>`<option value="${v}">${new Date(v+'-01T00:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'})}</option>`).join("");if(vals.includes(prev))mo.value=prev;}
+}
+function drawMonthlyTopItems(warehouseFilter) {
+ const body=document.getElementById("monthlyTopItemsBody");if(!body)return;
+ const wh=document.getElementById("monthlyTopWarehouseFilter")?.value||warehouseFilter||"";
+ const month=document.getElementById("monthlyTopMonthFilter")?.value||"";
+ const rows=currentOutboundAnalyticsData||[];const months=rows.map(r=>{const d=new Date(r.created_at);return Number.isNaN(d.getTime())?"":`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;}).filter(Boolean).sort().reverse();const chosen=month||months[0]||"";const sums=new Map();
+ rows.forEach(r=>{const d=new Date(r.created_at),key=Number.isNaN(d.getTime())?"":`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;if(key!==chosen||(wh&&r.warehouse_location!==wh))return;const code=r.master_items?.item_code||r.item_id||"Unknown";const warehouse=r.warehouse_location||"—";const itemWarehouseKey=`${code}||${warehouse}`;const old=sums.get(itemWarehouseKey)||{code,desc:r.master_items?.item_description||"",warehouse,qty:0};old.qty+=Math.abs(Number(r.quantity_change)||0);sums.set(itemWarehouseKey,old);});
+ const top=[...sums.values()].sort((a,b)=>b.qty-a.qty).slice(0,10);body.innerHTML=top.length?top.map((x,i)=>`<tr><td>${i+1}</td><td><strong>${analyticsEsc(x.code)}</strong><small>${analyticsEsc(x.desc)}</small></td><td>${analyticsEsc(x.warehouse)}</td><td><strong>${x.qty.toLocaleString()}</strong></td></tr>`).join(""):'<tr><td colspan="4" class="muted">No outbound records for the selected month/location.</td></tr>';
+}
+function drawStockRunway(rows) {
+ const body=document.getElementById("stockRunwayBody");if(!body)return;
+ const outbound=currentOutboundAnalyticsData||[];const grouped=new Map();
+ rows.forEach(r=>{const q=Math.max(0,Number(r.quantity)||0);if(!q)return;const code=r.master_items?.item_code||r.item_id||"—",expiry=String(r.expiry_date||"").slice(0,10),batch=String(r.batch_number||""),key=`${code}||${r.warehouse_location||""}||${expiry}||${batch}`;const x=grouped.get(key)||{code,desc:r.master_items?.item_description||"",warehouse:r.warehouse_location||"—",qty:0,expiryDates:[],batch};x.qty+=q;if(expiry)x.expiryDates.push(expiry);grouped.set(key,x);});
+ const output=[...grouped.values()].map(x=>{const relevant=outbound.filter(t=>(t.master_items?.item_code||String(t.item_id))===x.code&&t.warehouse_location===x.warehouse);const cutoff=new Date();cutoff.setDate(cutoff.getDate()-90);const recent=relevant.filter(t=>new Date(t.created_at)>=cutoff);const moved=recent.reduce((s,t)=>s+Math.abs(Number(t.quantity_change)||0),0);const avg=moved/90;const days=avg>0?Math.ceil(x.qty/avg):null;const runout=days===null?"—":new Date(Date.now()+days*86400000).toLocaleDateString();const exp=x.expiryDates.sort()[0]||"—";const remaining=exp==="—"?null:Math.max(1,Math.ceil((new Date(exp+'T00:00:00')-new Date(new Date().toDateString()))/86400000));const target=remaining===null?null:x.qty/remaining;return {...x,avg,runout,exp,target};}).sort((a,b)=>(a.target===null?-1:a.target)-(b.target===null?-1:b.target));
+ body.innerHTML=output.length?output.slice(0,100).map(x=>`<tr><td><strong>${analyticsEsc(x.code)}</strong><small>${analyticsEsc(x.desc)} · ${analyticsEsc(x.warehouse)} · ${analyticsEsc(x.batch||"No batch")}</small></td><td>${x.qty.toLocaleString()}</td><td>${x.avg?x.avg.toFixed(2):'No history'}</td><td>${x.runout}</td><td>${x.exp}</td><td>${x.target===null?'—':x.target.toFixed(2)}</td><td>${x.target===null?'—':(x.target*30).toFixed(1)}</td></tr>`).join(""):'<tr><td colspan="7">No stock data for selected filters.</td></tr>';
+}
+
+function drawExpiryWatchlist(rows) {
+    const body=document.getElementById("expiryWatchlistBody");if(!body)return;
+    let expired=0,d30=0,d60=0,d90=0;const watch=[];
+    rows.forEach(r=>{const q=Math.max(0,Number(r.quantity)||0),days=analyticsDaysToExpiry(r.expiry_date);if(days===null||q<=0)return;if(days<0){expired+=q;watch.push({...r,days});}else if(days<=30){d30+=q;watch.push({...r,days});}else if(days<=60){d60+=q;watch.push({...r,days});}else if(days<=90){d90+=q;watch.push({...r,days});}});
+    const put=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v.toLocaleString(undefined,{maximumFractionDigits:2});};put("expiredQtyKpi",expired);put("expiring30Kpi",d30);put("expiring60Kpi",d60);put("expiring90Kpi",d90);
+    watch.sort((a,b)=>a.days-b.days);const limited=watch.slice(0,100);
+    body.innerHTML=limited.length?limited.map(r=>`<tr><td><strong>${analyticsEsc(r.master_items?.item_code||r.item_id||"—")}</strong><small>${analyticsEsc(r.master_items?.item_description||"")}</small></td><td>${analyticsEsc(r.warehouse_location||"—")}<small>${analyticsEsc(r.batch_number||"No batch")}</small></td><td>${analyticsEsc(String(r.expiry_date).slice(0,10))}</td><td><span class="expiry-days ${r.days<0?'is-expired':r.days<=30?'is-urgent':'is-warning'}">${r.days<0?`${Math.abs(r.days)} days overdue`:r.days===0?'Today':`${r.days} days`}</span></td><td><strong>${r.quantity.toLocaleString()}</strong></td></tr>`).join(""):'<tr><td colspan="5" class="muted">No expired or near-expiry stock found for the selected filters.</td></tr>';
 }
 
 // =====================================================
@@ -2633,6 +2799,9 @@ function setupSummary() {
     if (downloadSummaryBtn) {
         downloadSummaryBtn.addEventListener("click", downloadInventorySummary);
     }
+    if (downloadAgingReportBtn) {
+        downloadAgingReportBtn.addEventListener("click", downloadCoffeeAgingReport);
+    }
 
 
     if (summaryWarehouse) {
@@ -2754,6 +2923,231 @@ function downloadInventorySummary() {
     XLSX.utils.book_append_sheet(workbook, worksheet, "Inventory Summary");
     const today = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(workbook, `Inventory_Summary${warehouseValue ? "_" + warehouseValue : ""}_${today}.xlsx`);
+}
+
+
+// =====================================================
+// COFFEE AGING REPORT EXPORT
+// Consolidates batches with the same warehouse, item and exact expiry date.
+// =====================================================
+function downloadCoffeeAgingReport() {
+    if (!Array.isArray(currentSummaryData) || !currentSummaryData.length) {
+        alert("Please refresh Inventory Summary first so the latest inventory records are loaded.");
+        return;
+    }
+    if (typeof XLSX === "undefined") {
+        alert("Excel export library is not available. Please refresh the page and try again.");
+        return;
+    }
+
+    const isCoffee = row => {
+        const text = `${row.category || ""} ${row.item_code || ""} ${row.item_description || ""}`.toLowerCase();
+        return /coffee|cof\d|coffee bundle|coffee subscription/.test(text);
+    };
+    const coffeeRows = currentSummaryData.filter(isCoffee);
+    if (!coffeeRows.length) {
+        alert("No Coffee inventory found in the currently loaded Inventory Summary. Check the warehouse filter and refresh.");
+        return;
+    }
+
+    // Deliberately ignore batch number: same item + exact expiry + location are consolidated.
+    const consolidated = new Map();
+    coffeeRows.forEach(row => {
+        const warehouse = row.warehouse || "";
+        const itemCode = row.item_code || "";
+        const expiry = row.expiry_date || "NO EXPIRY";
+        const key = `${warehouse}||${itemCode}||${expiry}`;
+        if (!consolidated.has(key)) consolidated.set(key, {
+            warehouse, item_code: itemCode, item_description: row.item_description || "",
+            expiry_date: expiry, quantity: 0
+        });
+        consolidated.get(key).quantity += Number(row.quantity || 0);
+    });
+    const records = [...consolidated.values()];
+    const expiryDates = [...new Set(records.map(r => r.expiry_date).filter(d => d !== "NO EXPIRY"))].sort();
+    const today = new Date(); today.setHours(0,0,0,0);
+    const dateDiff = value => {
+        if (!value || value === "NO EXPIRY") return null;
+        const d = new Date(`${value}T00:00:00`);
+        return Number.isNaN(d.getTime()) ? null : Math.ceil((d - today) / 86400000);
+    };
+    const monthLabel = value => {
+        if (value === "NO EXPIRY") return "NO EXPIRY";
+        const d = new Date(`${value}T00:00:00`);
+        return d.toLocaleDateString("en-US", {month:"short", year:"numeric"}).toUpperCase();
+    };
+    const months = expiryDates.map(monthLabel);
+    const headerRows = [
+        ["", "", "COFFEE INVENTORY AGING REPORT", ...months, "GRAND TOTAL"],
+        ["", "", `AS OF ${today.toLocaleDateString("en-GB")}`, ...expiryDates.map(d => d), ""],
+        ["", "", "EXPIRY DATE", ...expiryDates.map(d => d), ""],
+        ["", "", "SL IN DAYS", ...expiryDates.map(d => dateDiff(d) ?? "—"), ""],
+        ["", "", "SL IN MONTHS", ...expiryDates.map(d => dateDiff(d) === null ? "—" : Math.floor(dateDiff(d)/30.4375)), ""]
+    ];
+    const dataRows = [];
+    const warehouses = [...new Set(records.map(r => r.warehouse))].sort();
+    let grand = new Array(expiryDates.length).fill(0);
+    let grandTotal = 0;
+    warehouses.forEach(wh => {
+        dataRows.push([wh, "", wh, ...new Array(expiryDates.length).fill(""), ""]);
+        const whRows = records.filter(r => r.warehouse === wh);
+        const itemCodes = [...new Set(whRows.map(r => r.item_code))].sort();
+        const whTotals = new Array(expiryDates.length).fill(0);
+        itemCodes.forEach(code => {
+            const itemRows = whRows.filter(r => r.item_code === code);
+            const description = itemRows[0]?.item_description || "";
+            const values = expiryDates.map(exp => itemRows.filter(r => r.expiry_date === exp).reduce((sum,r)=>sum+r.quantity,0));
+            const total = values.reduce((a,b)=>a+b,0);
+            values.forEach((v,i)=>{whTotals[i]+=v;grand[i]+=v;});
+            grandTotal += total;
+            dataRows.push([wh, code, description, ...values.map(v=>v || "-"), total]);
+        });
+        dataRows.push([wh, "", `TOTAL ${wh}`, ...whTotals.map(v=>v || "-"), whTotals.reduce((a,b)=>a+b,0)]);
+    });
+    dataRows.unshift(["", "", "GRAND TOTAL (ALL SELECTED LOCATIONS)", ...grand.map(v=>v || "-"), grandTotal]);
+    const aoa = [...headerRows, ["", "", "WAREHOUSE", ...expiryDates.map(()=>""), ""], ["WH", "ITEM CODE", "ITEM DESCRIPTION", ...expiryDates.map((_,i)=>`EXPIRY ${i+1}`), "TOTAL QTY"], ...dataRows];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const lastCol = aoa[0].length - 1;
+    ws["!cols"] = [{wch:13},{wch:17},{wch:48}, ...expiryDates.map(()=>({wch:14})), {wch:17}];
+    ws["!freeze"] = {xSplit:3, ySplit:7};
+    ws["!autofilter"] = {ref: XLSX.utils.encode_range({s:{r:6,c:0},e:{r:6+dataRows.length,c:lastCol}})};
+    ws["!merges"] = [
+        {s:{r:0,c:2},e:{r:0,c:lastCol}},
+        {s:{r:1,c:2},e:{r:1,c:2}}
+    ];
+    const border = {top:{style:"thin",color:{rgb:"808080"}},bottom:{style:"thin",color:{rgb:"808080"}},left:{style:"thin",color:{rgb:"808080"}},right:{style:"thin",color:{rgb:"808080"}}};
+    const styleCell = (r,c,style) => { const cell=ws[XLSX.utils.encode_cell({r,c})]; if(cell) cell.s={...style,border}; };
+    for(let c=0;c<=lastCol;c++) {
+        styleCell(0,c,{font:{bold:true,color:{rgb:"FFFFFF"},sz:15},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center",vertical:"center"}});
+        for(let r=1;r<=4;r++) styleCell(r,c,{font:{bold:true,color:{rgb:"1F1F1F"}},fill:{fgColor:{rgb:r===2?"17365D":"D9EAF7"}},alignment:{horizontal:"center",vertical:"center"}});
+        styleCell(6,c,{font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center",vertical:"center",wrapText:true}});
+    }
+    // Grand total and warehouse subtotal rows; highlight rows with a single warehouse label and no item code.
+    for(let r=7;r<aoa.length;r++) {
+        const row=aoa[r];
+        const isGrand = row[2] === "GRAND TOTAL (ALL SELECTED LOCATIONS)";
+        const isBand = !row[1] && row[0] && row[2] && row[2] !== row[0];
+        for(let c=0;c<=lastCol;c++) {
+            if(isGrand) styleCell(r,c,{font:{bold:true},fill:{fgColor:{rgb:"F4B183"}}});
+            else if(isBand) styleCell(r,c,{font:{bold:true},fill:{fgColor:{rgb:"FFF2CC"}}});
+            else if(r%2===0) styleCell(r,c,{fill:{fgColor:{rgb:"F7FAFD"}}});
+        }
+    }
+    ws["!rows"] = [{hpt:28},{hpt:22},{hpt:22},{hpt:20},{hpt:20},{hpt:6},{hpt:24}];
+    const wb = XLSX.utils.book_new();
+
+    // Separate, management-friendly dashboard worksheet (built from the same
+    // consolidated item + warehouse + exact-expiry records as the aging report).
+    const locationTotals = new Map();
+    const expiryBuckets = [
+        {label:"EXPIRED", min:-Infinity, max:-1},
+        {label:"0–30 DAYS", min:0, max:30},
+        {label:"31–60 DAYS", min:31, max:60},
+        {label:"61–90 DAYS", min:61, max:90},
+        {label:"91+ DAYS", min:91, max:Infinity}
+    ];
+    const bucketTotals = Object.fromEntries(expiryBuckets.map(b=>[b.label,0]));
+    records.forEach(r => {
+        locationTotals.set(r.warehouse, (locationTotals.get(r.warehouse)||0) + r.quantity);
+        const days = dateDiff(r.expiry_date);
+        if (days !== null) {
+            const bucket = expiryBuckets.find(b=>days>=b.min && days<=b.max);
+            if (bucket) bucketTotals[bucket.label] += r.quantity;
+        }
+    });
+    const totalCoffeeQty = records.reduce((sum,r)=>sum+r.quantity,0);
+    const maxLocationQty = Math.max(1,...locationTotals.values());
+    const dashboard = [
+        ["NCCI | COFFEE AGING & STOCK POSITION DASHBOARD"],
+        [`REPORT DATE: ${today.toLocaleDateString("en-GB")}`],
+        [],
+        ["TOTAL COFFEE STOCK", totalCoffeeQty, "LOCATIONS", locationTotals.size, "ITEM / EXPIRY GROUPS", records.length],
+        [],
+        ["STOCK POSITION BY LOCATION"],
+        ["WAREHOUSE","TOTAL QTY","% OF TOTAL","VISUAL STOCK BAR"]
+    ];
+    [...locationTotals.entries()].sort((a,b)=>b[1]-a[1]).forEach(([wh,qty])=>{
+        const pct = totalCoffeeQty ? qty/totalCoffeeQty : 0;
+        const blocks = "█".repeat(Math.max(1,Math.round(qty/maxLocationQty*28)));
+        dashboard.push([wh,qty,pct,blocks]);
+    });
+    dashboard.push([], ["EXPIRY EXPOSURE"], ["EXPIRY STATUS","QUANTITY","% OF EXPIRING / TOTAL STOCK"]);
+    expiryBuckets.forEach(b=>dashboard.push([b.label,bucketTotals[b.label],totalCoffeeQty?bucketTotals[b.label]/totalCoffeeQty:0]));
+    dashboard.push([], ["READ ME"], ["Stock is consolidated by warehouse + item code + exact expiry date. Batch number is intentionally ignored for this report."], ["Percentages are based on the selected Inventory Summary data. Use the DETAILS sheet for filtering and row-level review."]);
+    const dash = XLSX.utils.aoa_to_sheet(dashboard);
+    dash["!cols"] = [{wch:30},{wch:18},{wch:24},{wch:34},{wch:20},{wch:20}];
+    dash["!merges"] = [{s:{r:0,c:0},e:{r:0,c:5}},{s:{r:1,c:0},e:{r:1,c:5}},{s:{r:5,c:0},e:{r:5,c:3}},{s:{r:locationTotals.size+8,c:0},e:{r:locationTotals.size+8,c:2}}];
+    const setDashStyle=(r,c,style)=>{const cell=dash[XLSX.utils.encode_cell({r,c})];if(cell)cell.s=style;};
+    for(let c=0;c<6;c++) setDashStyle(0,c,{font:{bold:true,color:{rgb:"FFFFFF"},sz:18},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center",vertical:"center"}});
+    for(let c=0;c<6;c++) setDashStyle(1,c,{font:{italic:true,color:{rgb:"44546A"}},fill:{fgColor:{rgb:"D9EAF7"}}});
+    for(let c=0;c<6;c++) setDashStyle(3,c,{font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"4472C4"}},alignment:{horizontal:"center",vertical:"center",wrapText:true}});
+    for(const r of [5,locationTotals.size+8]) for(let c=0;c<4;c++) setDashStyle(r,c,{font:{bold:true,color:{rgb:"FFFFFF"},sz:12},fill:{fgColor:{rgb:"17365D"}}});
+    for(let c=0;c<4;c++) setDashStyle(6,c,{font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"5B9BD5"}},alignment:{horizontal:"center",wrapText:true}});
+    const expiryHeaderRow=locationTotals.size+9;
+    for(let c=0;c<3;c++) setDashStyle(expiryHeaderRow,c,{font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"5B9BD5"}},alignment:{horizontal:"center",wrapText:true}});
+    for(let i=0;i<locationTotals.size;i++) {
+        const r=7+i;
+        setDashStyle(r,1,{numFmt:"#,##0",font:{bold:true,color:{rgb:"1F1F1F"}}});
+        setDashStyle(r,2,{numFmt:"0.0%",font:{bold:true,color:{rgb:"1F1F1F"}}});
+        setDashStyle(r,3,{font:{bold:true,color:{rgb:"4472C4"},name:"Consolas"}});
+    }
+    for(let i=0;i<expiryBuckets.length;i++) {
+        const r=expiryHeaderRow+1+i;
+        setDashStyle(r,1,{numFmt:"#,##0",font:{bold:true}});
+        setDashStyle(r,2,{numFmt:"0.0%"});
+        if(i<2) for(let c=0;c<3;c++) setDashStyle(r,c,{fill:{fgColor:{rgb:"FCE4D6"}},font:{bold:true,color:{rgb:"C00000"}}});
+    }
+    dash["!freeze"]={xSplit:0,ySplit:6};
+    XLSX.utils.book_append_sheet(wb, dash, "DASHBOARD");
+    XLSX.utils.book_append_sheet(wb, ws, "COFFEE AGING REPORT");
+    const summary = [["WAREHOUSE","ITEM CODE","DESCRIPTION","EXPIRY DATE","SL IN DAYS","SL IN MONTHS","CONSOLIDATED QTY"]];
+    records.sort((a,b)=>a.warehouse.localeCompare(b.warehouse)||a.item_code.localeCompare(b.item_code)||a.expiry_date.localeCompare(b.expiry_date)).forEach(r=>summary.push([r.warehouse,r.item_code,r.item_description,r.expiry_date,dateDiff(r.expiry_date) ?? "",dateDiff(r.expiry_date)===null?"":Math.floor(dateDiff(r.expiry_date)/30.4375),r.quantity]));
+    const ws2=XLSX.utils.aoa_to_sheet(summary); ws2["!cols"]=[{wch:14},{wch:18},{wch:48},{wch:16},{wch:14},{wch:15},{wch:20}]; ws2["!autofilter"]={ref:`A1:G${summary.length}`}; ws2["!freeze"]={xSplit:0,ySplit:1};
+    for(let c=0;c<7;c++) { const cell=ws2[XLSX.utils.encode_cell({r:0,c})]; if(cell) cell.s={font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center"}}; }
+    XLSX.utils.book_append_sheet(wb, ws2, "DETAILS");
+
+    // Dedicated near-expiry action list: expired stock + stock expiring within 90 days.
+    const alertRows = records
+        .map(r => ({ ...r, days: dateDiff(r.expiry_date) }))
+        .filter(r => r.days !== null && r.days <= 90 && Number(r.quantity || 0) > 0)
+        .sort((a,b) => a.days - b.days || a.warehouse.localeCompare(b.warehouse) || a.item_code.localeCompare(b.item_code));
+    const alertAoa = [
+        ["NCCI | COFFEE EXPIRY ACTION LIST"],
+        [`REPORT DATE: ${today.toLocaleDateString("en-GB")} | PRIORITY: EXPIRED + NEXT 90 DAYS`],
+        [],
+        ["PRIORITY","WAREHOUSE","ITEM CODE","DESCRIPTION","EXPIRY DATE","DAYS TO EXPIRY","AVAILABLE QTY","RECOMMENDED ACTION"]
+    ];
+    alertRows.forEach(r => {
+        const priority = r.days < 0 ? "EXPIRED" : r.days <= 30 ? "URGENT | 0-30 DAYS" : r.days <= 60 ? "HIGH | 31-60 DAYS" : "MONITOR | 61-90 DAYS";
+        const action = r.days < 0 ? "Quarantine / validate immediately" : r.days <= 30 ? "Prioritize dispatch; review daily" : r.days <= 60 ? "Plan accelerated outbound" : "Monitor weekly and plan allocation";
+        alertAoa.push([priority,r.warehouse,r.item_code,r.item_description,r.expiry_date,r.days,r.quantity,action]);
+    });
+    if (!alertRows.length) alertAoa.push(["NO NEAR-EXPIRY COFFEE STOCK FOUND IN THE SELECTED SUMMARY DATA"]);
+    const alertWs = XLSX.utils.aoa_to_sheet(alertAoa);
+    alertWs["!cols"] = [{wch:22},{wch:14},{wch:18},{wch:48},{wch:16},{wch:17},{wch:18},{wch:42}];
+    alertWs["!merges"] = [{s:{r:0,c:0},e:{r:0,c:7}},{s:{r:1,c:0},e:{r:1,c:7}}];
+    alertWs["!freeze"] = {xSplit:0,ySplit:4};
+    if (alertRows.length) alertWs["!autofilter"] = {ref:`A4:H${alertRows.length+4}`};
+    const navy = {font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center",vertical:"center",wrapText:true}};
+    for (let c=0;c<8;c++) {
+        const titleCell=alertWs[XLSX.utils.encode_cell({r:0,c})]; if(titleCell) titleCell.s={...navy,font:{...navy.font,sz:17}};
+        const subCell=alertWs[XLSX.utils.encode_cell({r:1,c})]; if(subCell) subCell.s={font:{italic:true,color:{rgb:"44546A"}},fill:{fgColor:{rgb:"D9EAF7"}}};
+        const headCell=alertWs[XLSX.utils.encode_cell({r:3,c})]; if(headCell) headCell.s={...navy,fill:{fgColor:{rgb:"4472C4"}}};
+    }
+    alertRows.forEach((r,i)=>{
+        const rowIndex=i+4;
+        const fill = r.days < 0 ? "C00000" : r.days <= 30 ? "F4CCCC" : r.days <= 60 ? "FCE4D6" : "FFF2CC";
+        const fontColor = r.days < 0 ? "FFFFFF" : "7F6000";
+        for(let c=0;c<8;c++) {
+            const cell=alertWs[XLSX.utils.encode_cell({r:rowIndex,c})];
+            if(cell) cell.s={fill:{fgColor:{rgb:fill}},font:{color:{rgb:fontColor},bold:c===0},alignment:{vertical:"center",wrapText:c===3||c===7}};
+        }
+        const qtyCell=alertWs[XLSX.utils.encode_cell({r:rowIndex,c:6})]; if(qtyCell) qtyCell.s={...qtyCell.s,numFmt:"#,##0"};
+    });
+    XLSX.utils.book_append_sheet(wb, alertWs, "EXPIRY ALERTS");
+
+    const stamp = new Date().toISOString().slice(0,10);
+    XLSX.writeFile(wb, `Coffee_Aging_Report_${stamp}.xlsx`);
 }
 
 // =====================================================
@@ -3498,7 +3892,8 @@ function validateOutboundRow(row) {
     if (!row) return "Invalid row.";
     if (!row.itemCode) return "Missing Item Code.";
     if (!row.warehouse) return "Missing Warehouse.";
-    if (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate)) return "Missing or invalid Expiry Date.";
+    const outboundMaster = (masterItems || []).find(item => String(item.item_code || "").trim().toUpperCase() === String(row.itemCode).trim().toUpperCase());
+    if (itemRequiresExpiry(outboundMaster) && (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate))) return "Missing or invalid Expiry Date for coffee item.";
 
     if (
         row.quantity === "" ||
@@ -3561,7 +3956,8 @@ function validateInboundRow(row) {
     if (!WAREHOUSE_LOCATIONS.includes(row.warehouse)) return `Unknown warehouse: ${row.warehouse}.`;
     if (!row.bin) return "Bin is required.";
     if (!isValidBinForWarehouse(row.bin, row.warehouse)) return `Invalid Bin ${row.bin}. Expected format: ${row.warehouse}-A-1-001.`;
-    if (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate) || Number.isNaN(new Date(row.expiryDate + "T00:00:00").getTime())) return "A valid Expiry Date is required.";
+    const inboundMaster = masterItems.find(item => String(item.item_code || "").trim().toUpperCase() === row.itemCode);
+    if (itemRequiresExpiry(inboundMaster) && (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate) || Number.isNaN(new Date(row.expiryDate + "T00:00:00").getTime()))) return "A valid Expiry Date is required for coffee items only.";
     if (row.quantity === "" || !Number.isFinite(Number(row.quantity)) || Number(row.quantity) <= 0) return "Quantity must be a number greater than 0.";
     return "";
 }
