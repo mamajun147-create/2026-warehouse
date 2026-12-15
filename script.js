@@ -64,6 +64,14 @@ const editQuantity = document.getElementById("editQuantity");
 const editInventoryMessage = document.getElementById("editInventoryMessage");
 const saveEditInventoryBtn = document.getElementById("saveEditInventoryBtn");
 const closeEditModalBtn = document.getElementById("closeEditModalBtn");
+const editTransferQuantity = document.getElementById("editTransferQuantity");
+const editTransferToWarehouse = document.getElementById("editTransferToWarehouse");
+const editTransferToBin = document.getElementById("editTransferToBin");
+const editTransferToBinSuggestions = document.getElementById("editTransferToBinSuggestions");
+const editTransferBinHint = document.getElementById("editTransferBinHint");
+const editTransferReference = document.getElementById("editTransferReference");
+const editTransferStockBtn = document.getElementById("editTransferStockBtn");
+const editTransferMessage = document.getElementById("editTransferMessage");
 
 
 // Beginning Inventory
@@ -282,6 +290,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     setupWarehouseAnalytics();
     setupTransfer();
     fillTransferWarehouses();
+    setupEditInventoryTransfer();
 
     await checkLogin();
 
@@ -428,6 +437,9 @@ function setupMenu() {
 
             if (targetSection === "outboundSection") {
                  setupOutboundUpload();
+            }
+            if (targetSection === "outboundRecordsSection") {
+                await loadOutboundTransactionRecords();
             } 
 
             if (targetSection === "inboundSection") {
@@ -1653,8 +1665,9 @@ function updatePendingInventory(index) {
         return;
     }
 
-    if (!newExpiry) {
-        alert("Please enter an Expiry Date.");
+    const pendingMaster = masterItems.find(item => String(item.id) === String(pendingInventory[index].item_id));
+    if (itemRequiresExpiry(pendingMaster) && !newExpiry) {
+        alert("Expiry Date is required for Coffee, Coffee Bundle and Coffee Subscription only.");
         expiryInput.focus();
         return;
     }
@@ -1671,7 +1684,7 @@ function updatePendingInventory(index) {
         warehouse_location: newWarehouse.toUpperCase(),
         bin_location: newBin,
         batch_number: String(batchInput?.value || "").trim().toUpperCase(),
-        expiry_date: newExpiry,
+        expiry_date: newExpiry || null,
         quantity: newQuantity
     };
 
@@ -1752,7 +1765,7 @@ async function saveAllInventory() {
                     item.bin_location,
 
                 expiry_date:
-                    item.expiry_date,
+                    item.expiry_date || null,
 
                 batch_number:
                     item.batch_number || null,
@@ -1806,7 +1819,7 @@ async function saveAllInventory() {
                     item.bin_location,
 
                 expiry_date:
-                    item.expiry_date,
+                    item.expiry_date || null,
 
                 batch_number:
                     item.batch_number || null,
@@ -2536,8 +2549,133 @@ function openEditInventory(id) {
     editExpiry.value = row.expiry_date || "";
     if (editBatchNumber) editBatchNumber.value = row.batch_number || "";
     editQuantity.value = row.quantity ?? 0;
+    if (editTransferQuantity) editTransferQuantity.value = "";
+    if (editTransferToWarehouse) editTransferToWarehouse.value = "";
+    if (editTransferToBin) editTransferToBin.value = "";
+    if (editTransferReference) editTransferReference.value = "";
+    if (editTransferBinHint) editTransferBinHint.textContent = "Choose a destination warehouse to get a suggested bin.";
     clearMessage(editInventoryMessage);
+    clearMessage(editTransferMessage);
     editInventoryModal.classList.remove("hidden");
+}
+
+function setupEditInventoryTransfer() {
+    if (!editTransferToWarehouse || !editTransferStockBtn) return;
+    editTransferToWarehouse.innerHTML = '<option value="">Select destination</option>' +
+        WAREHOUSE_LOCATIONS.map(code => `<option value="${escapeHtml(code)}">${escapeHtml(code)}</option>`).join("");
+    setupBinInput(editTransferToBin, editTransferToBinSuggestions, () => editTransferToWarehouse.value);
+    editTransferToWarehouse.addEventListener("change", () => {
+        const destination = editTransferToWarehouse.value;
+        const source = currentInventoryData.find(row => String(row.id) === String(editInventoryId.value));
+        if (!destination) {
+            editTransferToBin.value = "";
+            editTransferBinHint.textContent = "Choose a destination warehouse to get a suggested bin.";
+            return;
+        }
+        const existing = currentInventoryData.find(row => row.warehouse_location === destination && row.item_id === source?.item_id && (row.expiry_date || "") === (source?.expiry_date || "") && String(row.batch_number || "") === String(source?.batch_number || "") && Number(row.quantity || 0) >= 0);
+        const suggested = existing?.bin_location || `${destination}-A-1-001`;
+        editTransferToBin.value = suggested;
+        editTransferBinHint.textContent = existing
+            ? `Suggested: existing bin for this item (${suggested}). You may choose another valid ${destination} bin.`
+            : `Suggested first bin for ${destination}: ${suggested}. You may choose another valid ${destination} bin.`;
+    });
+    editTransferStockBtn.addEventListener("click", transferEditedInventory);
+}
+
+async function transferEditedInventory() {
+    if (!isAdmin()) return;
+    clearMessage(editTransferMessage);
+    const sourceId = editInventoryId.value;
+    const destinationWarehouse = String(editTransferToWarehouse.value || "").trim().toUpperCase();
+    const destinationBin = String(editTransferToBin.value || "").trim().toUpperCase();
+    const transferQty = Number(editTransferQuantity.value);
+    const reference = String(editTransferReference.value || "").trim() || `ST-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
+    const source = currentInventoryData.find(row => String(row.id) === String(sourceId));
+
+    if (!source) { showMessage(editTransferMessage, "Source inventory record not found. Refresh Current Inventory and try again.", "error"); return; }
+    if (!destinationWarehouse || !WAREHOUSE_LOCATIONS.includes(destinationWarehouse)) { showMessage(editTransferMessage, "Select a valid destination warehouse.", "error"); return; }
+    if (!destinationBin || !isValidBinForWarehouse(destinationBin, destinationWarehouse)) { showMessage(editTransferMessage, `Enter a valid bin for ${destinationWarehouse}.`, "error"); return; }
+    if (destinationWarehouse === source.warehouse_location && destinationBin === source.bin_location) { showMessage(editTransferMessage, "Destination cannot be the same warehouse and bin as the source.", "error"); return; }
+    if (!Number.isFinite(transferQty) || transferQty <= 0) { showMessage(editTransferMessage, "Transfer quantity must be greater than zero.", "error"); return; }
+    if (transferQty > Number(source.quantity || 0)) { showMessage(editTransferMessage, `Insufficient source stock. Available: ${Number(source.quantity || 0).toLocaleString()}.`, "error"); return; }
+
+    const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
+    if (userError || !user) { showMessage(editTransferMessage, "Your session has expired. Please log in again.", "error"); return; }
+    editTransferStockBtn.disabled = true;
+    editTransferStockBtn.textContent = "TRANSFERRING...";
+    try {
+        // Refresh source/destination quantities immediately before writing.
+        const { data: freshSource, error: sourceReadError } = await supabaseClient.from("inventory")
+            .select("id,item_id,warehouse_location,bin_location,expiry_date,batch_number,quantity")
+            .eq("id", source.id).maybeSingle();
+        if (sourceReadError) throw sourceReadError;
+        if (!freshSource) throw new Error("Source stock record no longer exists.");
+        const freshQty = Number(freshSource.quantity || 0);
+        if (transferQty > freshQty) throw new Error(`Stock changed. Current available quantity is ${freshQty.toLocaleString()}. Refresh and try again.`);
+
+        const { data: updatedSource, error: sourceUpdateError } = await supabaseClient.from("inventory")
+            .update({ quantity: freshQty - transferQty })
+            .eq("id", freshSource.id).eq("quantity", freshQty)
+            .select("id,quantity").maybeSingle();
+        if (sourceUpdateError) throw sourceUpdateError;
+        if (!updatedSource) throw new Error("Source stock changed during transfer. No destination stock was added; refresh and retry.");
+
+        let destinationQuery = supabaseClient.from("inventory")
+            .select("id,quantity")
+            .eq("item_id", freshSource.item_id)
+            .eq("warehouse_location", destinationWarehouse)
+            .eq("bin_location", destinationBin);
+        destinationQuery = freshSource.expiry_date
+            ? destinationQuery.eq("expiry_date", freshSource.expiry_date)
+            : destinationQuery.is("expiry_date", null);
+        destinationQuery = freshSource.batch_number
+            ? destinationQuery.eq("batch_number", freshSource.batch_number)
+            : destinationQuery.is("batch_number", null);
+        const { data: destinationRows, error: destinationReadError } = await destinationQuery.limit(1);
+        if (destinationReadError) throw destinationReadError;
+        const destination = (destinationRows || [])[0];
+        if (destination) {
+            const destinationQty = Number(destination.quantity || 0);
+            const { data: updatedDestination, error: destinationUpdateError } = await supabaseClient.from("inventory")
+                .update({ quantity: destinationQty + transferQty })
+                .eq("id", destination.id).eq("quantity", destinationQty)
+                .select("id").maybeSingle();
+            if (destinationUpdateError) throw destinationUpdateError;
+            if (!updatedDestination) throw new Error("Destination stock changed during transfer. Please verify both locations before retrying.");
+        } else {
+            const { error: destinationInsertError } = await supabaseClient.from("inventory").insert({
+                item_id: freshSource.item_id,
+                warehouse_location: destinationWarehouse,
+                bin_location: destinationBin,
+                expiry_date: freshSource.expiry_date || null,
+                batch_number: freshSource.batch_number || null,
+                quantity: transferQty,
+                created_by: user.id
+            });
+            if (destinationInsertError) throw destinationInsertError;
+        }
+
+        const { error: transactionError } = await supabaseClient.from("inventory_transactions").insert([
+            { item_id: freshSource.item_id, transaction_type: "TRANSFER_OUT", warehouse_location: freshSource.warehouse_location, bin_location: freshSource.bin_location, expiry_date: freshSource.expiry_date || null, batch_number: freshSource.batch_number || null, quantity_change: -transferQty, reference_no: reference, created_by: user.id },
+            { item_id: freshSource.item_id, transaction_type: "TRANSFER_IN", warehouse_location: destinationWarehouse, bin_location: destinationBin, expiry_date: freshSource.expiry_date || null, batch_number: freshSource.batch_number || null, quantity_change: transferQty, reference_no: reference, created_by: user.id }
+        ]);
+        if (transactionError) throw transactionError;
+
+        showMessage(editTransferMessage, `${transferQty.toLocaleString()} transferred: ${freshSource.warehouse_location} / ${freshSource.bin_location} → ${destinationWarehouse} / ${destinationBin}. Ref: ${reference}`, "success");
+        editTransferQuantity.value = "";
+        editTransferReference.value = "";
+        await loadInventory();
+        await loadInventorySummary();
+        const refreshedSource = currentInventoryData.find(row => String(row.id) === String(sourceId));
+        if (refreshedSource) editQuantity.value = refreshedSource.quantity;
+    } catch (error) {
+        console.error("Edit modal stock transfer error:", error);
+        showMessage(editTransferMessage, `Transfer failed: ${error.message || "Unknown error"}. Verify source and destination quantities before retrying.`, "error");
+        await loadInventory();
+    } finally {
+        editTransferStockBtn.disabled = false;
+        editTransferStockBtn.textContent = "↗ TRANSFER STOCK";
+    }
 }
 
 function closeEditInventory() {
@@ -3892,8 +4030,9 @@ function validateOutboundRow(row) {
     if (!row) return "Invalid row.";
     if (!row.itemCode) return "Missing Item Code.";
     if (!row.warehouse) return "Missing Warehouse.";
+    if (!WAREHOUSE_LOCATIONS.includes(String(row.warehouse).trim().toUpperCase())) return `Unknown Warehouse Location: ${row.warehouse}. Use one of: ${WAREHOUSE_LOCATIONS.join(", ")}.`;
     const outboundMaster = (masterItems || []).find(item => String(item.item_code || "").trim().toUpperCase() === String(row.itemCode).trim().toUpperCase());
-    if (itemRequiresExpiry(outboundMaster) && (!row.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate))) return "Missing or invalid Expiry Date for coffee item.";
+    // Expiry is selected automatically from stock using FEFO; the upload does not need an expiry column.
 
     if (
         row.quantity === "" ||
@@ -3928,7 +4067,7 @@ function setupOutboundTableHeader() {
         <tr>
             <th>Item Code</th>
             <th>Warehouse</th>
-            <th>Expiry Date</th>
+            <th>Expiry Allocation</th>
             <th>Quantity</th>
             <th>Action</th>
         </tr>
@@ -3938,7 +4077,7 @@ function setupOutboundTableHeader() {
 
 // =====================================================
 // INBOUND UPLOAD
-// Required Excel columns: Item Code, Warehouse, Bin, Expiry Date, Quantity
+// Required Excel columns: Item Code, Warehouse, Bin, Quantity. Expiry Date is required for coffee categories only; Batch Number is optional.
 // =====================================================
 function showInboundMessage(message, type = "") {
     if (!inboundMessage) return;
@@ -4074,14 +4213,14 @@ async function processInbound() {
             const key = keyFor(item.id, row.warehouse, row.bin, row.expiryDate, row.batchNumber);
             if (!inboundTotals.has(key)) inboundTotals.set(key, { item, row, quantity: 0 });
             inboundTotals.get(key).quantity += Number(row.quantity);
-            if (!planned.has(key)) planned.set(key, { item_id: item.id, warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, batch_number: row.batchNumber || "", quantity: 0, isNew: true });
+            if (!planned.has(key)) planned.set(key, { item_id: item.id, warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate || null, batch_number: row.batchNumber || "", quantity: 0, isNew: true });
             planned.get(key).quantity += Number(row.quantity);
         });
         // Save stock records first; log every inbound row afterward.
         for (const [key, incoming] of inboundTotals) {
             const target = planned.get(key);
             if (target.isNew) {
-                const { data, error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id }).select("id").single();
+                const { data, error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date || null, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id }).select("id").single();
                 if (error) throw error;
                 target.existingId = data.id;
                 target.isNew = false;
@@ -4099,12 +4238,12 @@ async function processInbound() {
                         if (deleteError) throw deleteError;
                     }
                 } else {
-                    const { error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id });
+                    const { error } = await supabaseClient.from("inventory").insert({ item_id: target.item_id, warehouse_location: target.warehouse_location, bin_location: target.bin_location, expiry_date: target.expiry_date || null, batch_number: target.batch_number || null, quantity: incoming.quantity, created_by: user.id });
                     if (error) throw error;
                 }
             }
         }
-        const transactionRows = pendingInbound.map(row => ({ item_id: masterByCode.get(row.itemCode).id, transaction_type: "INBOUND", warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate, batch_number: row.batchNumber || null, quantity_change: Number(row.quantity), reference_no: "INBOUND-UPLOAD", created_by: user.id }));
+        const transactionRows = pendingInbound.map(row => ({ item_id: masterByCode.get(row.itemCode).id, transaction_type: "INBOUND", warehouse_location: row.warehouse, bin_location: row.bin, expiry_date: row.expiryDate || null, batch_number: row.batchNumber || null, quantity_change: Number(row.quantity), reference_no: "INBOUND-UPLOAD", created_by: user.id }));
         const { error: txError } = await supabaseClient.from("inventory_transactions").insert(transactionRows);
         if (txError) throw txError;
         const count = pendingInbound.length;
@@ -4306,15 +4445,13 @@ function setupOutboundUpload() {
                                 : Number(
                                     quantityValue
                                 );
+                        const referenceNo = String(getOutboundColumn(row, ["SO Number", "SO No", "SO#", "DR Number", "DR No", "DR#", "Reference No", "Reference Number", "reference_no"]) || "").trim();
 return {
-
                             itemCode,
-
                             warehouse,
-
                             expiryDate,
-
-                            quantity
+                            quantity,
+                            referenceNo
                         };
                     });
 
@@ -4418,7 +4555,7 @@ function renderOutboundPreview() {
     outboundTableBody.innerHTML = "";
 
     if (!pendingOutbound || pendingOutbound.length === 0) {
-        outboundTableBody.innerHTML = `<tr><td colspan="5" class="empty-state">No outbound data loaded.</td></tr>`;
+        outboundTableBody.innerHTML = `<tr><td colspan="6" class="empty-state">No outbound data loaded.</td></tr>`;
         return;
     }
 
@@ -4429,8 +4566,9 @@ function renderOutboundPreview() {
         tr.innerHTML = `
             <td><input type="text" value="${escapeHtml(row.itemCode || "")}" data-field="itemCode" data-index="${index}" class="outbound-edit-input"></td>
             <td><input type="text" value="${escapeHtml(row.warehouse || "")}" data-field="warehouse" data-index="${index}" class="outbound-edit-input"></td>
-            <td><input type="date" value="${escapeHtml(row.expiryDate || "")}" data-field="expiryDate" data-index="${index}" class="outbound-edit-input"></td>
+            <td><span class="muted">Automatic for Coffee</span></td>
             <td><input type="number" min="0" step="0.01" value="${Number.isFinite(Number(row.quantity)) ? row.quantity : ""}" data-field="quantity" data-index="${index}" class="outbound-edit-input"></td>
+            <td><input type="text" value="${escapeHtml(row.referenceNo || "")}" placeholder="Optional SO / DR" data-field="referenceNo" data-index="${index}" class="outbound-edit-input"></td>
             <td><button type="button" class="outbound-remove-btn" data-remove-index="${index}">🗑 Remove</button></td>
         `;
         outboundTableBody.appendChild(tr);
@@ -4692,67 +4830,84 @@ async function processOutbound() {
         if (userError) throw userError;
         if (!user) throw new Error("Your session has expired. Please login again.");
 
-        // Group outbound demand by exact Item Code + Warehouse + Expiry Date.
-        const keyFor = (itemCode, warehouse, expiryDate) =>
-            `${String(itemCode || "").trim().toUpperCase()}||${String(warehouse || "").trim().toUpperCase()}||${normalizeOutboundDate(expiryDate)}`;
+        // Group demand by Item Code + Warehouse. Expiry is allocated automatically for coffee.
+        const keyFor = (itemCode, warehouse, referenceNo = "") =>
+            `${String(itemCode || "").trim().toUpperCase()}||${String(warehouse || "").trim().toUpperCase()}||${String(referenceNo || "").trim().toUpperCase()}`;
 
         const demandMap = new Map();
         for (const row of pendingOutbound) {
-            const key = keyFor(row.itemCode, row.warehouse, row.expiryDate);
-            const existing = demandMap.get(key) || { itemCode: row.itemCode, warehouse: row.warehouse, expiryDate: row.expiryDate, quantity: 0 };
+            const baseKey = keyFor(row.itemCode, row.warehouse);
+            const key = `${baseKey}||${String(row.referenceNo || "").trim().toUpperCase()}`;
+            const existing = demandMap.get(key) || { itemCode: row.itemCode, warehouse: row.warehouse, referenceNo: row.referenceNo || "", baseKey, quantity: 0 };
             existing.quantity += Number(row.quantity);
             demandMap.set(key, existing);
         }
 
-        // Aggregate stock across every bin that matches the exact item, warehouse and expiry.
         const inventoryGroups = new Map();
         for (const inv of currentInventoryData) {
             const itemCode = String(inv.master_items?.item_code || "").trim().toUpperCase();
             const warehouse = String(inv.warehouse_location || "").trim().toUpperCase();
-            const expiryDate = normalizeOutboundDate(inv.expiry_date);
-            const key = keyFor(itemCode, warehouse, expiryDate);
+            const key = keyFor(itemCode, warehouse);
             if (!inventoryGroups.has(key)) inventoryGroups.set(key, []);
             inventoryGroups.get(key).push(inv);
         }
 
-        // CHECK TOTAL STOCK FIRST; no database changes occur until all demand passes.
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const masterByCode = new Map((masterItems || []).map(item => [String(item.item_code || "").trim().toUpperCase(), item]));
+        const eligibleRowsByKey = new Map();
+
+        // Validate the complete requested quantity before any database write.
         for (const [key, demand] of demandMap) {
-            const rows = inventoryGroups.get(key) || [];
-            const available = rows.reduce((sum, inv) => sum + Math.max(0, Number(inv.quantity || 0)), 0);
+            const master = masterByCode.get(String(demand.itemCode).trim().toUpperCase());
+            const requiresExpiry = itemRequiresExpiry(master);
+            const eligible = (inventoryGroups.get(demand.baseKey) || []).filter(inv => {
+                const qty = Number(inv.quantity || 0);
+                if (!Number.isFinite(qty) || qty <= 0) return false;
+                if (!requiresExpiry) return true;
+                if (!inv.expiry_date) return false;
+                const expiry = new Date(String(inv.expiry_date).slice(0, 10) + "T00:00:00");
+                return !Number.isNaN(expiry.getTime()) && expiry >= today;
+            });
+            const available = eligible.reduce((sum, inv) => sum + Number(inv.quantity || 0), 0);
             if (demand.quantity > available) {
-                showOutboundMessage(`Insufficient total stock for ${demand.itemCode} / ${demand.warehouse} / ${demand.expiryDate}. Required: ${demand.quantity}, Available: ${available}. Nothing was processed.`, "error");
+                const reason = requiresExpiry ? "eligible unexpired stock" : "available stock";
+                showOutboundMessage(`Insufficient ${reason} for ${demand.itemCode} / ${demand.warehouse}. Required: ${demand.quantity}, Available: ${available}. Nothing was processed.`, "error");
                 return;
             }
+            eligibleRowsByKey.set(key, eligible);
         }
 
-        // Plan deductions in ascending bin order, keeping a simulated balance so duplicate
-        // outbound rows cannot over-allocate the same inventory record.
+        // Allocate FEFO for expiry-controlled items, then lowest bin. Other categories use lowest bin.
         const simulatedQty = new Map();
         const allocationPlan = [];
-        for (const row of pendingOutbound) {
-            let remaining = Number(row.quantity);
-            const key = keyFor(row.itemCode, row.warehouse, row.expiryDate);
-            const matches = (inventoryGroups.get(key) || []).slice().sort((a, b) =>
-                String(a.bin_location || "").trim().toUpperCase().localeCompare(String(b.bin_location || "").trim().toUpperCase(), undefined, { numeric: true, sensitivity: "base" }) ||
-                String(a.id).localeCompare(String(b.id), undefined, { numeric: true })
-            );
-
+        for (const [key, demand] of demandMap) {
+            const master = masterByCode.get(String(demand.itemCode).trim().toUpperCase());
+            const requiresExpiry = itemRequiresExpiry(master);
+            const matches = (eligibleRowsByKey.get(key) || []).slice().sort((a, b) => {
+                if (requiresExpiry) {
+                    const ea = String(a.expiry_date || "9999-12-31").slice(0, 10);
+                    const eb = String(b.expiry_date || "9999-12-31").slice(0, 10);
+                    const expiryOrder = ea.localeCompare(eb);
+                    if (expiryOrder) return expiryOrder;
+                }
+                return String(a.bin_location || "").trim().toUpperCase().localeCompare(String(b.bin_location || "").trim().toUpperCase(), undefined, { numeric: true, sensitivity: "base" }) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+            });
+            let remaining = Number(demand.quantity);
             for (const inv of matches) {
                 if (remaining <= 0) break;
-                const available = simulatedQty.has(inv.id) ? simulatedQty.get(inv.id) : Math.max(0, Number(inv.quantity || 0));
+                const available = simulatedQty.has(inv.id) ? simulatedQty.get(inv.id) : Number(inv.quantity || 0);
                 if (available <= 0) continue;
                 const deduct = Math.min(remaining, available);
-                allocationPlan.push({ inventoryRow: inv, deduct, itemCode: row.itemCode, warehouse: row.warehouse, expiryDate: row.expiryDate });
+                allocationPlan.push({ inventoryRow: inv, deduct, itemCode: demand.itemCode, warehouse: demand.warehouse, referenceNo: demand.referenceNo || "" });
                 simulatedQty.set(inv.id, available - deduct);
                 remaining -= deduct;
             }
-            if (remaining > 0) {
-                // Defensive guard; total-stock validation above should make this unreachable.
-                throw new Error(`Unable to allocate complete quantity for ${row.itemCode} / ${row.warehouse} / ${row.expiryDate}. Nothing was processed.`);
-            }
+            if (remaining > 0) throw new Error(`Unable to allocate complete quantity for ${demand.itemCode} / ${demand.warehouse}. Nothing was processed.`);
         }
 
         showOutboundMessage(`Stock validated. Processing ${allocationPlan.length} bin allocation(s)...`, "info");
+        const outboundRunRef = `OUT-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
         const appliedQty = new Map();
         for (const allocation of allocationPlan) {
             const inv = allocation.inventoryRow;
@@ -4760,8 +4915,13 @@ async function processOutbound() {
             const newQuantity = Number(inv.quantity || 0) - previousApplied - allocation.deduct;
             if (newQuantity < 0) throw new Error(`Safety check stopped a negative quantity for ${allocation.itemCode} / ${inv.bin_location}.`);
 
-            const { error: updateError } = await supabaseClient.from("inventory").update({ quantity: newQuantity }).eq("id", inv.id);
+            const expectedCurrentQty = Number(inv.quantity || 0) - previousApplied;
+            const { data: updatedInventory, error: updateError } = await supabaseClient
+                .from("inventory").update({ quantity: newQuantity })
+                .eq("id", inv.id).eq("quantity", expectedCurrentQty)
+                .select("id,quantity").maybeSingle();
             if (updateError) throw updateError;
+            if (!updatedInventory) throw new Error(`Could not deduct ${allocation.itemCode} from ${inv.warehouse_location} / ${inv.bin_location}. The row was not updated (stock changed or permission denied). No further outbound rows were processed; verify inventory before retrying.`);
             appliedQty.set(inv.id, previousApplied + allocation.deduct);
 
             // Keep one OUTBOUND audit row per bin deduction, including the actual bin used.
@@ -4773,6 +4933,7 @@ async function processOutbound() {
                 expiry_date: inv.expiry_date,
                 batch_number: inv.batch_number || null,
                 quantity_change: -allocation.deduct,
+                reference_no: allocation.referenceNo || outboundRunRef,
                 created_by: user.id
             });
             if (transactionError) throw transactionError;
@@ -4780,8 +4941,8 @@ async function processOutbound() {
 
         pendingOutbound = [];
         if (outboundFile) outboundFile.value = "";
-        if (outboundTableBody) outboundTableBody.innerHTML = `<tr><td colspan="5" class="empty-state">No outbound data loaded.</td></tr>`;
-        showOutboundMessage("Outbound processed successfully. Stock was deducted from the lowest bin locations first, using only matching item, warehouse, and exact expiry date. Audit trail saved per bin.", "success");
+        if (outboundTableBody) outboundTableBody.innerHTML = `<tr><td colspan="6" class="empty-state">No outbound data loaded.</td></tr>`;
+        showOutboundMessage("Outbound processed successfully. Coffee stock was allocated FEFO (earliest valid expiry first), then lowest bin. Other categories used lowest bin first. Actual expiry, batch and bin were recorded per allocation.", "success");
         await loadInventory();
         await loadInventorySummary();
     } catch (error) {
@@ -4789,6 +4950,56 @@ async function processOutbound() {
         showOutboundMessage(`Outbound processing failed: ${error.message || "Unknown error"}. If processing began before the error, check Current Inventory and Transaction History before retrying.`, "error");
     }
 }
+
+// =====================================================
+// SEPARATE OUTBOUND TRANSACTION RECORDS
+// =====================================================
+let outboundTransactionRecords = [];
+async function loadOutboundTransactionRecords() {
+    const body = document.getElementById("outboundRecordsBody");
+    const message = document.getElementById("outboundRecordsMessage");
+    if (!body) return;
+    body.innerHTML = '<tr><td colspan="10" class="empty-state">Loading outbound records...</td></tr>';
+    try {
+        const { data, error } = await supabaseClient
+            .from("inventory_transactions")
+            .select("created_at,reference_no,item_id,warehouse_location,bin_location,expiry_date,batch_number,quantity_change,created_by,master_items(item_code,item_description)")
+            .eq("transaction_type", "OUTBOUND")
+            .order("created_at", { ascending: false })
+            .limit(5000);
+        if (error) throw error;
+        outboundTransactionRecords = data || [];
+        renderOutboundTransactionRecords();
+        if (message) message.textContent = `${outboundTransactionRecords.length} outbound allocation record(s) loaded. Showing up to 5,000 most recent records.`;
+    } catch (error) {
+        console.error("Outbound records load error:", error);
+        body.innerHTML = `<tr><td colspan="10" class="empty-state">Unable to load outbound records: ${escapeHtml(error.message || "Unknown error")}</td></tr>`;
+        if (message) message.textContent = "Check inventory_transactions SELECT access / Supabase RLS policy.";
+    }
+}
+function renderOutboundTransactionRecords() {
+    const body = document.getElementById("outboundRecordsBody");
+    const search = String(document.getElementById("outboundRecordsSearch")?.value || "").trim().toLowerCase();
+    if (!body) return;
+    const rows = outboundTransactionRecords.filter(row => {
+        const item = row.master_items || {};
+        const haystack = [row.reference_no, item.item_code, item.item_description, row.warehouse_location, row.bin_location, row.batch_number, row.created_by].join(" ").toLowerCase();
+        return !search || haystack.includes(search);
+    });
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="10" class="empty-state">No matching outbound records found.</td></tr>'; return; }
+    body.innerHTML = rows.map(row => {
+        const item = row.master_items || {};
+        const date = row.created_at ? new Date(row.created_at).toLocaleString() : "—";
+        const qty = Math.abs(Number(row.quantity_change || 0));
+        return `<tr><td>${escapeHtml(date)}</td><td>${escapeHtml(row.reference_no || "—")}</td><td>${escapeHtml(item.item_code || "—")}</td><td>${escapeHtml(item.item_description || "—")}</td><td>${escapeHtml(row.warehouse_location || "—")}</td><td>${escapeHtml(row.bin_location || "—")}</td><td>${escapeHtml(row.expiry_date || "—")}</td><td>${escapeHtml(row.batch_number || "—")}</td><td>${Number.isFinite(qty) ? qty.toLocaleString() : "—"}</td><td>${escapeHtml(row.created_by || "—")}</td></tr>`;
+    }).join("");
+}
+(function setupOutboundRecordsControls() {
+    const refresh = document.getElementById("refreshOutboundRecordsBtn");
+    const search = document.getElementById("outboundRecordsSearch");
+    if (refresh) refresh.addEventListener("click", loadOutboundTransactionRecords);
+    if (search) search.addEventListener("input", renderOutboundTransactionRecords);
+})();
 
 /* =====================================================
    WAREHOUSE INVENTORY — DARK MODE TOGGLE
