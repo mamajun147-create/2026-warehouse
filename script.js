@@ -1399,10 +1399,16 @@ function selectBin(bin) {
 
 
 function itemRequiresExpiry(item) {
-    const category = String(item?.category || "").toLowerCase();
-    const description = String(item?.item_description || item?.description || "").toLowerCase();
-    const combined = `${category} ${description}`;
-    return /coffee|cof\b|bundle|subscription/.test(combined);
+    // The Masterlist category is authoritative. A machine description may contain
+    // words such as "coffee machine"; that must NOT make the machine expiry-controlled.
+    const category = String(item?.category || "").trim().toLowerCase();
+    if (category) {
+        return /coffee|\bcof\b|bundle|subscription/.test(category);
+    }
+
+    // Only fall back to the description when the Masterlist category is blank.
+    const description = String(item?.item_description || item?.description || "").trim().toLowerCase();
+    return /coffee|\bcof\b|bundle|subscription/.test(description);
 }
 function selectedItemRequiresExpiry() { return itemRequiresExpiry(selectedItem || { category: category?.value, item_description: itemDescription?.value }); }
 
@@ -4067,8 +4073,9 @@ function setupOutboundTableHeader() {
         <tr>
             <th>Item Code</th>
             <th>Warehouse</th>
-            <th>Expiry Allocation</th>
+            <th>Stock Allocation</th>
             <th>Quantity</th>
+            <th>Reference / SO / DR (Optional)</th>
             <th>Action</th>
         </tr>
     `;
@@ -4445,7 +4452,7 @@ function setupOutboundUpload() {
                                 : Number(
                                     quantityValue
                                 );
-                        const referenceNo = String(getOutboundColumn(row, ["SO Number", "SO No", "SO#", "DR Number", "DR No", "DR#", "Reference No", "Reference Number", "reference_no"]) || "").trim();
+                        const referenceNo = String(getOutboundColumn(row, ["SO Number", "SO No", "SO#", "DR Number", "DR No", "DR#", "Reference", "Reference.", "Reference No", "Reference Number", "reference_no"]) || "").trim();
 return {
                             itemCode,
                             warehouse,
@@ -4566,9 +4573,9 @@ function renderOutboundPreview() {
         tr.innerHTML = `
             <td><input type="text" value="${escapeHtml(row.itemCode || "")}" data-field="itemCode" data-index="${index}" class="outbound-edit-input"></td>
             <td><input type="text" value="${escapeHtml(row.warehouse || "")}" data-field="warehouse" data-index="${index}" class="outbound-edit-input"></td>
-            <td><span class="muted">Automatic for Coffee</span></td>
+            <td><span class="muted">Automatic: FEFO (Coffee), then lowest bin</span></td>
             <td><input type="number" min="0" step="0.01" value="${Number.isFinite(Number(row.quantity)) ? row.quantity : ""}" data-field="quantity" data-index="${index}" class="outbound-edit-input"></td>
-            <td><input type="text" value="${escapeHtml(row.referenceNo || "")}" placeholder="Optional SO / DR" data-field="referenceNo" data-index="${index}" class="outbound-edit-input"></td>
+            <td><input type="text" value="${escapeHtml(row.referenceNo || "")}" placeholder="Optional Reference / SO / DR" data-field="referenceNo" data-index="${index}" class="outbound-edit-input"></td>
             <td><button type="button" class="outbound-remove-btn" data-remove-index="${index}">🗑 Remove</button></td>
         `;
         outboundTableBody.appendChild(tr);
@@ -4830,7 +4837,7 @@ async function processOutbound() {
         if (userError) throw userError;
         if (!user) throw new Error("Your session has expired. Please login again.");
 
-        // Group demand by Item Code + Warehouse. Expiry is allocated automatically for coffee.
+        // Group demand by Item Code + Warehouse + optional external reference. Excel Bin and Expiry columns are intentionally not required: the system selects stock automatically. Coffee uses FEFO (earliest expiry first), then lowest bin; non-coffee uses lowest bin.
         const keyFor = (itemCode, warehouse, referenceNo = "") =>
             `${String(itemCode || "").trim().toUpperCase()}||${String(warehouse || "").trim().toUpperCase()}||${String(referenceNo || "").trim().toUpperCase()}`;
 
@@ -4878,7 +4885,7 @@ async function processOutbound() {
             eligibleRowsByKey.set(key, eligible);
         }
 
-        // Allocate FEFO for expiry-controlled items, then lowest bin. Other categories use lowest bin.
+        // Do not use Excel Bin or Expiry as allocation instructions. Select actual inventory rows automatically: Coffee FEFO (earliest expiry first), then lowest bin; non-coffee lowest bin first.
         const simulatedQty = new Map();
         const allocationPlan = [];
         for (const [key, demand] of demandMap) {
