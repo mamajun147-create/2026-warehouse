@@ -1195,7 +1195,7 @@ function generateBinLocations(warehouseCode) {
     for (let rackLetter = 65; rackLetter <= 73; rackLetter++) {
         const letter = String.fromCharCode(rackLetter);
         for (let section = 1; section <= 5; section++) {
-            for (let number = 1; number <= 27; number++) {
+            for (let number = 1; number <= 999; number++) {
                 bins.push(`${wh}-${letter}-${section}-${String(number).padStart(3, "0")}`);
             }
         }
