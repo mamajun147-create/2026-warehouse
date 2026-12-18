@@ -2563,6 +2563,9 @@ function openEditInventory(id) {
     clearMessage(editInventoryMessage);
     clearMessage(editTransferMessage);
     editInventoryModal.classList.remove("hidden");
+    const editCard = editInventoryModal.querySelector(".modal-card");
+    if (editCard) editCard.scrollTop = 0;
+    editInventoryModal.scrollTop = 0;
 }
 
 function setupEditInventoryTransfer() {
@@ -3074,23 +3077,39 @@ function downloadInventorySummary() {
 // COFFEE AGING REPORT EXPORT
 // Consolidates batches with the same warehouse, item and exact expiry date.
 // =====================================================
-function downloadCoffeeAgingReport() {
-    if (!Array.isArray(currentSummaryData) || !currentSummaryData.length) {
-        alert("Please refresh Inventory Summary first so the latest inventory records are loaded.");
-        return;
-    }
+async function downloadCoffeeAgingReport() {
     if (typeof XLSX === "undefined") {
         alert("Excel export library is not available. Please refresh the page and try again.");
         return;
     }
 
+    // Always export from live Current Inventory records, not a previously loaded
+    // summary snapshot. This prevents old monthly/carryover rows from being reused.
+    let liveQuery = supabaseClient.from("inventory").select(`
+        warehouse_location, expiry_date, batch_number, quantity,
+        item_id, master_items(item_code,item_description,category)
+    `);
+    if (summaryWarehouse?.value) liveQuery = liveQuery.eq("warehouse_location", summaryWarehouse.value);
+    const { data: liveInventory, error: liveError } = await liveQuery;
+    if (liveError) {
+        console.error("Coffee Aging Report live inventory error:", liveError);
+        alert(`Unable to load the latest Current Inventory: ${liveError.message}`);
+        return;
+    }
+    const liveSummary = groupInventoryForSummary(liveInventory || []);
     const isCoffee = row => {
-        const text = `${row.category || ""} ${row.item_code || ""} ${row.item_description || ""}`.toLowerCase();
-        return /coffee|cof\d|coffee bundle|coffee subscription/.test(text);
+        const category = String(row.category || "").toLowerCase();
+        const code = String(row.item_code || "").toUpperCase();
+        return category.includes("coffee") || /^COF/.test(code) || category.includes("coffee bundle") || category.includes("coffee subscription");
     };
-    const coffeeRows = currentSummaryData.filter(isCoffee);
+    const today = new Date(); today.setHours(0,0,0,0);
+    const coffeeRows = liveSummary.filter(row => {
+        if (!isCoffee(row) || Number(row.quantity || 0) <= 0 || !row.expiry_date) return false;
+        const expiry = new Date(`${String(row.expiry_date).slice(0,10)}T00:00:00`);
+        return !Number.isNaN(expiry.getTime()) && expiry >= today; // future/current expiry only; exclude expired carryover
+    });
     if (!coffeeRows.length) {
-        alert("No Coffee inventory found in the currently loaded Inventory Summary. Check the warehouse filter and refresh.");
+        alert("No current Coffee stock with a valid, non-expired expiry date was found for the selected warehouse.");
         return;
     }
 
@@ -3109,7 +3128,6 @@ function downloadCoffeeAgingReport() {
     });
     const records = [...consolidated.values()];
     const expiryDates = [...new Set(records.map(r => r.expiry_date).filter(d => d !== "NO EXPIRY"))].sort();
-    const today = new Date(); today.setHours(0,0,0,0);
     const dateDiff = value => {
         if (!value || value === "NO EXPIRY") return null;
         const d = new Date(`${value}T00:00:00`);
@@ -3184,7 +3202,6 @@ function downloadCoffeeAgingReport() {
     // consolidated item + warehouse + exact-expiry records as the aging report).
     const locationTotals = new Map();
     const expiryBuckets = [
-        {label:"EXPIRED", min:-Infinity, max:-1},
         {label:"0–30 DAYS", min:0, max:30},
         {label:"31–60 DAYS", min:31, max:60},
         {label:"61–90 DAYS", min:61, max:90},
@@ -3250,23 +3267,23 @@ function downloadCoffeeAgingReport() {
     for(let c=0;c<7;c++) { const cell=ws2[XLSX.utils.encode_cell({r:0,c})]; if(cell) cell.s={font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"17365D"}},alignment:{horizontal:"center"}}; }
     XLSX.utils.book_append_sheet(wb, ws2, "DETAILS");
 
-    // Dedicated near-expiry action list: expired stock + stock expiring within 90 days.
+    // Current, non-expired coffee stock expiring within the next 90 days only.
     const alertRows = records
         .map(r => ({ ...r, days: dateDiff(r.expiry_date) }))
-        .filter(r => r.days !== null && r.days <= 90 && Number(r.quantity || 0) > 0)
+        .filter(r => r.days !== null && r.days >= 0 && r.days <= 90 && Number(r.quantity || 0) > 0)
         .sort((a,b) => a.days - b.days || a.warehouse.localeCompare(b.warehouse) || a.item_code.localeCompare(b.item_code));
     const alertAoa = [
         ["NCCI | COFFEE EXPIRY ACTION LIST"],
-        [`REPORT DATE: ${today.toLocaleDateString("en-GB")} | PRIORITY: EXPIRED + NEXT 90 DAYS`],
+        [`REPORT DATE: ${today.toLocaleDateString("en-GB")} | PRIORITY: CURRENT STOCK EXPIRING TODAY THROUGH NEXT 90 DAYS`],
         [],
         ["PRIORITY","WAREHOUSE","ITEM CODE","DESCRIPTION","EXPIRY DATE","DAYS TO EXPIRY","AVAILABLE QTY","RECOMMENDED ACTION"]
     ];
     alertRows.forEach(r => {
-        const priority = r.days < 0 ? "EXPIRED" : r.days <= 30 ? "URGENT | 0-30 DAYS" : r.days <= 60 ? "HIGH | 31-60 DAYS" : "MONITOR | 61-90 DAYS";
-        const action = r.days < 0 ? "Quarantine / validate immediately" : r.days <= 30 ? "Prioritize dispatch; review daily" : r.days <= 60 ? "Plan accelerated outbound" : "Monitor weekly and plan allocation";
+        const priority = r.days <= 30 ? "URGENT | 0-30 DAYS" : r.days <= 60 ? "HIGH | 31-60 DAYS" : "MONITOR | 61-90 DAYS";
+        const action = r.days <= 30 ? "Prioritize dispatch; review daily" : r.days <= 60 ? "Plan accelerated outbound" : "Monitor weekly and plan allocation";
         alertAoa.push([priority,r.warehouse,r.item_code,r.item_description,r.expiry_date,r.days,r.quantity,action]);
     });
-    if (!alertRows.length) alertAoa.push(["NO NEAR-EXPIRY COFFEE STOCK FOUND IN THE SELECTED SUMMARY DATA"]);
+    if (!alertRows.length) alertAoa.push(["NO CURRENT COFFEE STOCK EXPIRING WITHIN THE NEXT 90 DAYS"]);
     const alertWs = XLSX.utils.aoa_to_sheet(alertAoa);
     alertWs["!cols"] = [{wch:22},{wch:14},{wch:18},{wch:48},{wch:16},{wch:17},{wch:18},{wch:42}];
     alertWs["!merges"] = [{s:{r:0,c:0},e:{r:0,c:7}},{s:{r:1,c:0},e:{r:1,c:7}}];
@@ -3280,8 +3297,8 @@ function downloadCoffeeAgingReport() {
     }
     alertRows.forEach((r,i)=>{
         const rowIndex=i+4;
-        const fill = r.days < 0 ? "C00000" : r.days <= 30 ? "F4CCCC" : r.days <= 60 ? "FCE4D6" : "FFF2CC";
-        const fontColor = r.days < 0 ? "FFFFFF" : "7F6000";
+        const fill = r.days <= 30 ? "F4CCCC" : r.days <= 60 ? "FCE4D6" : "FFF2CC";
+        const fontColor = "7F6000";
         for(let c=0;c<8;c++) {
             const cell=alertWs[XLSX.utils.encode_cell({r:rowIndex,c})];
             if(cell) cell.s={fill:{fgColor:{rgb:fill}},font:{color:{rgb:fontColor},bold:c===0},alignment:{vertical:"center",wrapText:c===3||c===7}};

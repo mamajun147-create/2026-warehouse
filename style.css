@@ -472,9 +472,10 @@ tbody td button { margin: 2px; }
   backdrop-filter: blur(7px);
 }
 .modal-card {
-  width: min(760px, 100%);
-  max-height: min(90vh, 900px);
+  width: min(900px, 100%);
+  max-height: min(94vh, 1000px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: clamp(22px, 3vw, 34px);
   border: 1px solid rgba(255,255,255,.6);
   border-radius: 22px;
@@ -1246,3 +1247,81 @@ body.auth-logged-out .login-card .primary-btn{width:100%;min-height:49px;border-
 
 /* Transfer controls inside the Current Inventory edit modal */
 .edit-transfer-panel{margin-top:24px;padding:20px;border:1px solid #dbe5f2;border-radius:16px;background:#f7faff}.edit-transfer-panel h3{margin:0 0 5px;font-size:17px}.edit-transfer-panel .section-header{margin-bottom:14px}.edit-transfer-panel .section-header p{margin:5px 0 0;color:#718096;font-size:12px}.edit-transfer-panel .form-grid{margin-bottom:12px}.edit-transfer-panel .suggestions{z-index:10020}.edit-transfer-panel .message{margin-top:10px}body.dark-theme .edit-transfer-panel{background:#101d30;border-color:#34455e}
+
+/* =========================================================
+   CURRENT INVENTORY: DESKTOP AUTOFIT + READABLE IDENTIFIERS
+   ========================================================= */
+@media (min-width: 1101px) {
+  #currentStockSection .table-wrapper {
+    overflow-x: hidden;
+  }
+  #currentStockSection .table-wrapper table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+  #currentStockSection .table-wrapper th:nth-child(1),
+  #currentStockSection .table-wrapper td:nth-child(1) { width: 8%; }
+  #currentStockSection .table-wrapper th:nth-child(2),
+  #currentStockSection .table-wrapper td:nth-child(2) { width: 28%; }
+  #currentStockSection .table-wrapper th:nth-child(3),
+  #currentStockSection .table-wrapper td:nth-child(3) { width: 8%; }
+  #currentStockSection .table-wrapper th:nth-child(4),
+  #currentStockSection .table-wrapper td:nth-child(4) { width: 12%; }
+  #currentStockSection .table-wrapper th:nth-child(5),
+  #currentStockSection .table-wrapper td:nth-child(5) { width: 9%; }
+  #currentStockSection .table-wrapper th:nth-child(6),
+  #currentStockSection .table-wrapper td:nth-child(6) { width: 12%; }
+  #currentStockSection .table-wrapper th:nth-child(7),
+  #currentStockSection .table-wrapper td:nth-child(7) { width: 7%; }
+  #currentStockSection .table-wrapper th:nth-child(8),
+  #currentStockSection .table-wrapper td:nth-child(8) { width: 7%; }
+  #currentStockSection .table-wrapper th:nth-child(9),
+  #currentStockSection .table-wrapper td:nth-child(9) { width: 9%; }
+  #currentStockSection .table-wrapper td:nth-child(1),
+  #currentStockSection .table-wrapper td:nth-child(3),
+  #currentStockSection .table-wrapper td:nth-child(4),
+  #currentStockSection .table-wrapper td:nth-child(5),
+  #currentStockSection .table-wrapper td:nth-child(6),
+  #currentStockSection .table-wrapper td:nth-child(7) {
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  #currentStockSection .table-wrapper td:nth-child(1),
+  #currentStockSection .table-wrapper td:nth-child(3),
+  #currentStockSection .table-wrapper td:nth-child(5),
+  #currentStockSection .table-wrapper td:nth-child(7) {
+    white-space: nowrap;
+  }
+  #currentStockSection .table-wrapper td:nth-child(4),
+  #currentStockSection .table-wrapper td:nth-child(6) {
+    overflow-wrap: anywhere;
+  }
+  #currentStockSection .table-wrapper td:nth-child(2) {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+}
+@media (max-width: 1100px) {
+  #currentStockSection .table-wrapper { overflow-x: auto; }
+  #currentStockSection .table-wrapper table { min-width: 900px; table-layout: auto; }
+  #currentStockSection .table-wrapper td:nth-child(1),
+  #currentStockSection .table-wrapper td:nth-child(3),
+  #currentStockSection .table-wrapper td:nth-child(5),
+  #currentStockSection .table-wrapper td:nth-child(7) { white-space: nowrap; }
+}
+
+/* Edit Inventory opens at the top with its title always visible while scrolling. */
+#editInventoryModal .modal-card > .section-header { position: sticky; top: calc(-1 * clamp(22px, 3vw, 34px)); z-index: 20; padding: 8px 0 12px; margin: calc(-1 * clamp(22px, 3vw, 34px)) 0 18px; background: var(--card, #fff); border-bottom: 1px solid var(--line, #e5ebf4); }
+body.dark-theme #editInventoryModal .modal-card > .section-header { background: #172338; }
+@media (max-height: 760px) { #editInventoryModal .modal-card { max-height: 96vh; padding-top: 18px; padding-bottom: 18px; } }
+
+/* Compact Edit Inventory layout: core fields and Save Changes stay in view; transfer expands only when needed. */
+#editInventoryModal .modal-card { width: min(980px, 100%); }
+#editInventoryModal .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+#editInventoryModal .form-grid .full-width { grid-column: 1 / -1; }
+#editInventoryModal .edit-transfer-panel { margin-top: 16px; }
+#editInventoryModal .edit-transfer-panel > summary { cursor: pointer; font-weight: 800; color: var(--blue-700, #2459d3); list-style-position: inside; padding: 2px 0; }
+#editInventoryModal .edit-transfer-panel[open] > summary { margin-bottom: 16px; }
+@media (max-width: 700px) { #editInventoryModal .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { #editInventoryModal .form-grid { grid-template-columns: 1fr; } }
